@@ -1504,6 +1504,15 @@ agent.setSettingsProvider(&settings, &askStore, settingsBody, sizeof settingsBod
 // or never call it, and nothing changes
 ```
 
+The body need not be a buffer of its own. The library writes a report or a result
+into it and posts it inside **one** pass of its settings step, with no call of its
+own in between, and it keeps no pointer into it afterwards — so a buffer your
+uplink already has for something that is never live at the same time will do. The
+Heltec hands it the one buffer its own `AgentClient` reads a reply into
+(`mm::AgentClient::callScratch()`, task p1.32-93), which is 7 168 bytes it does not
+hold twice. The ask store above is the one that **must** be yours and must outlive
+the loop.
+
 Eight things to know, and then it is done:
 
 - **Absent is a first-class answer, and here it is also a lock.** No provider, or
