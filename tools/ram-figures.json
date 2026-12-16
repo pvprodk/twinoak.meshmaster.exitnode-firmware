@@ -22,19 +22,19 @@
   ],
   "boards": {
     "heltec_v3": {
-      "measured": "task p1.32-93: the result's data moved into the tail of the body",
-      "total": 204948,
+      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
+      "total": 198804,
       "sections": {
         ".dram0.data": 74028,
-        ".dram0.bss": 130920,
+        ".dram0.bss": 124776,
         ".noinit": 0
       },
       "fill": 322,
       "archives": {
-        "src/main.cpp": 128239,
+        "src/main.cpp": 121071,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
-        "src/agent/AgentClient.cpp": 8464,
+        "src/agent/AgentClient.cpp": 9488,
         "libespcoredump.a": 5735,
         "libfreertos.a": 4997,
         "libpp.a": 3530,
@@ -111,8 +111,7 @@
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
-        "src/main.cpp:_ZN12_GLOBAL__N_112settingsBodyE": 7168,
-        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 6144,
+        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 7168,
         "src/main.cpp:_ZN12_GLOBAL__N_17fetcherE": 5932,
         "src/main.cpp:_ZN12_GLOBAL__N_15askedE": 5160,
         "libfreertos.a:libfreertos.a(portasm.S.o) (whole section)": 4204,
@@ -144,19 +143,19 @@
       }
     },
     "heltec_v4": {
-      "measured": "task p1.32-93: the result's data moved into the tail of the body",
-      "total": 204804,
+      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
+      "total": 198660,
       "sections": {
         ".dram0.data": 73804,
-        ".dram0.bss": 131000,
+        ".dram0.bss": 124856,
         ".noinit": 0
       },
       "fill": 345,
       "archives": {
-        "src/main.cpp": 128239,
+        "src/main.cpp": 121071,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
-        "src/agent/AgentClient.cpp": 8464,
+        "src/agent/AgentClient.cpp": 9488,
         "libespcoredump.a": 5735,
         "libfreertos.a": 4997,
         "libpp.a": 3530,
@@ -232,8 +231,7 @@
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
-        "src/main.cpp:_ZN12_GLOBAL__N_112settingsBodyE": 7168,
-        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 6144,
+        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 7168,
         "src/main.cpp:_ZN12_GLOBAL__N_17fetcherE": 5932,
         "src/main.cpp:_ZN12_GLOBAL__N_15askedE": 5160,
         "libfreertos.a:libfreertos.a(portasm.S.o) (whole section)": 4204,
@@ -265,19 +263,19 @@
       }
     },
     "thinknode_m7": {
-      "measured": "task p1.32-93: the result's data moved into the tail of the body",
-      "total": 202452,
+      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
+      "total": 196308,
       "sections": {
         ".dram0.data": 73252,
-        ".dram0.bss": 129200,
+        ".dram0.bss": 123056,
         ".noinit": 0
       },
       "fill": 321,
       "archives": {
-        "src/main.cpp": 128302,
+        "src/main.cpp": 121134,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
-        "src/agent/AgentClient.cpp": 8464,
+        "src/agent/AgentClient.cpp": 9488,
         "libespcoredump.a": 5735,
         "libfreertos.a": 4997,
         "libpp.a": 3530,
@@ -351,8 +349,7 @@
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
-        "src/main.cpp:_ZN12_GLOBAL__N_112settingsBodyE": 7168,
-        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 6144,
+        "src/agent/AgentClient.cpp:_ZN2mm12_GLOBAL__N_111g_replyBodyE": 7168,
         "src/main.cpp:_ZN12_GLOBAL__N_17fetcherE": 5932,
         "src/main.cpp:_ZN12_GLOBAL__N_15askedE": 5160,
         "libfreertos.a:libfreertos.a(portasm.S.o) (whole section)": 4204,

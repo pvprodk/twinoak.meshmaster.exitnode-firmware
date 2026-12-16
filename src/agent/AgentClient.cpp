@@ -55,9 +55,20 @@ constexpr size_t kBodyCap = 2048;                  // the config and other answe
 // `requestJson` - is **not** in here and must never be: the body is handed to `call()` with the
 // request still in flight.
 //
-// test/test_buffers holds that this file has exactly one buffer of over 2 048 bytes.
-constexpr size_t kReplyCap = settings::kHeartbeatReplyCap;  // 6 144, and >= the claim's 6 144
+// **And the settings report shares it too** (the same task). `src/main.cpp` used to hold a
+// `settingsBody` of `kSettingsBodyCap` beside these four, which was a third 7 168-byte buffer for
+// a body written and posted inside one pass of `AgentLoop::doSettings()` - with no call that reads
+// a reply into this buffer in flight while it is, and with the report's own reply going into
+// `g_jobReply` below. So the buffer is the larger of the two figures, 7 168, and serves both: a V3
+// has 6 144 more bytes for it.
+//
+// What makes it safe to hand out is that **nothing keeps a pointer into it across a call**: a
+// heartbeat's reply is parsed into a `HeartbeatReply` of plain members (agent/ConfigReply.h), a
+// claim is parsed in place and the job keeps its own copies, and a config's reply is copied into
+// `config_`. test/test_buffers holds that this file has exactly one buffer of over 2 048 bytes.
+constexpr size_t kReplyCap = settings::kCallScratchCap;  // 7 168: the settings report's, the largest
 static_assert(kReplyCap >= kBodyCap, "the shared reply buffer holds the smaller replies too");
+static_assert(kReplyCap >= settings::kHeartbeatReplyCap, "and a heartbeat's reply, ask and all");
 char g_replyBody[kReplyCap];
 
 // The lowest free heap seen during a call (task p1.8-30) is read from src/platform/TlsHeap.h's
@@ -507,6 +518,8 @@ bool AgentClient::getStreamed(const char* endpoint, const char* rangeHeader, con
         static_cast<unsigned long>(out.bodyLen));
   return reachable;
 }
+
+char* AgentClient::callScratch() { return g_replyBody; }
 
 bool AgentClient::fetchConfig() {
   auto& body = g_replyBody;
