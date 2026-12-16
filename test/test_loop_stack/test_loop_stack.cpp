@@ -14,6 +14,12 @@
 // numbers formatted nowhere but that one function. Two lines that could drift apart are two lines
 // a person cannot compare, and a line the words promise and no command prints is worse than
 // either.
+//
+// **And since task p1.32-94, a task whose stack runs low says so.** Slot 1 of Risskov had 1 716
+// bytes of its 6 144 free at the least a minute after a start on 16 December, and the only way to
+// know was to type `get mqtt.status` and read it. `StackWatch` is the one warn line a task gets
+// when its least-ever-free falls under a kilobyte - once, and not again, because the figure only
+// falls - and the cases for it are at the end of this file, behind the same kind of seam.
 
 #include <gtest/gtest.h>
 
@@ -191,6 +197,62 @@ TEST(TheLoopStackLine, TheTaskKeepsItsSixteenKilobytes) {
   const std::string rail = fileText("tools/check-sdkconfig.py");
   ASSERT_FALSE(rail.empty());
   EXPECT_NE(rail.find("\"ARDUINO_LOOP_STACK_SIZE\": (\"8192\", \"16384\","), std::string::npos);
+}
+
+// ---- a task whose stack runs low (task p1.32-94, deliverable 7) ------------------------------
+
+TEST(TheStackWatch, TheWarnLineIsWrittenOnceAndNotAgain) {
+  mm::platform::StackWatch watch;
+  char line[mm::platform::kStackLineCap] = {0};
+
+  // Healthy, and Risskov's own figure of 16 December: 1 716 is over the kilobyte, so nothing.
+  EXPECT_FALSE(watch.ranLow("slot 1 task", 6144, 2328, line, sizeof line));
+  EXPECT_FALSE(watch.ranLow("slot 1 task", 6144, 1716, line, sizeof line));
+  EXPECT_FALSE(watch.warned());
+  EXPECT_STREQ("", line);
+
+  // Under it: one line, and the figures a bench reads.
+  ASSERT_TRUE(watch.ranLow("slot 1 task", 6144, 816, line, sizeof line));
+  EXPECT_TRUE(watch.warned());
+  EXPECT_STREQ("slot 1 task: 816 of 6144 bytes free at the least, under 1024", line);
+
+  // ...and not again, however much lower it goes. A figure that only falls would otherwise write
+  // this line on every pass of the loop for ever.
+  line[0] = '\0';
+  EXPECT_FALSE(watch.ranLow("slot 1 task", 6144, 800, line, sizeof line));
+  EXPECT_FALSE(watch.ranLow("slot 1 task", 6144, 8, line, sizeof line));
+  EXPECT_STREQ("", line) << "the line is written once";
+  EXPECT_TRUE(watch.warned());
+}
+
+TEST(TheStackWatch, NothingMeasuredIsNotLow) {
+  mm::platform::StackWatch watch;
+  char line[mm::platform::kStackLineCap] = {0};
+  // FreeRTOS's high-water mark is 0 before the task has run, and esp-mqtt's client reads 0 until
+  // its first event: a board that warned about that would warn at every boot.
+  EXPECT_FALSE(watch.ranLow("slot 2 task", 6144, 0, line, sizeof line));
+  EXPECT_FALSE(watch.warned());
+  EXPECT_EQ(1024u, mm::platform::kStackLowBytes);
+}
+
+// Each slot has one watch of its own, and `loop()` offers each of them the figure its client
+// read - from the client's own constant, not a number typed in src/main.cpp.
+TEST(TheStackWatch, TheLoopWatchesEverySlotsTaskFromTheClientsOwnFigure) {
+  const std::string main = fileText("src/main.cpp");
+  ASSERT_FALSE(main.empty());
+  EXPECT_NE(main.find("mm::platform::StackWatch slotStack[mm::observer::kSlots];"), std::string::npos)
+      << "one watch per slot, so that one slot's line does not silence the other's";
+  const std::string watcher = functionBody(main, "void watchSlotStacks() {");
+  ASSERT_FALSE(watcher.empty()) << "src/main.cpp has no watchSlotStacks()";
+  EXPECT_NE(watcher.find("mm::MqttClient::kTaskStackBytes"), std::string::npos)
+      << "the task's size is the client's own constant";
+  EXPECT_NE(watcher.find("clients[s]->stackLowWater()"), std::string::npos)
+      << "and the figure is the one the client read on the task itself";
+  EXPECT_NE(watcher.find("mm::logf(mm::LogLevel::Warn, \"stack: %s\", line)"), std::string::npos)
+      << "warned under the same `stack:` prefix the boot line uses";
+  const std::string loop = functionBody(main, "\nvoid loop() {");
+  ASSERT_FALSE(loop.empty());
+  EXPECT_EQ(1u, occurrences(loop, "watchSlotStacks();")) << "offered a figure once a pass, and nowhere else";
 }
 
 int main(int argc, char** argv) {

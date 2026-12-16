@@ -1325,6 +1325,33 @@ TEST(Rails, NothingInTheObserverWritesAPayloadToTheLog) {
   }
 }
 
+// **What `status` says when a board holds one slot of two** (task p1.32-94, deliverable 4), and
+// **the two counters the heartbeat carries beside the library's own six** (deliverable 6). Both
+// are src/observer/Observer.cpp's, which no host build compiles - it is the board's end of the
+// seam, with Preferences and MeshCore in it - so the words are held here as a grep, the way the
+// state words of a slot are held in test/test_connection. The behaviour behind them is tested:
+// test/test_connection drives the slot that waits and the two counters' arithmetic.
+TEST(Rails, TheObserverSaysOneOfTwoWaitingForHeapAndCarriesTheTwoCounters) {
+  std::ifstream in(fs::path(PROJECT_DIR) / "src" / "observer" / "Observer.cpp", std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  ASSERT_FALSE(text.empty()) << "src/observer/Observer.cpp could not be read";
+
+  // `status`: 1 of 2 slot(s) connected, 1 waiting for heap (not an error).
+  EXPECT_NE(std::string::npos, text.find("%d of %d slot(s) connected%s (get mqtt.status)"))
+      << "the count of connected slots, with room for what is waiting";
+  EXPECT_NE(std::string::npos, text.find(", %d waiting for heap (not an error)"))
+      << "a board that holds one slot is not a board with a fault";
+  EXPECT_NE(std::string::npos, text.find("observer::SlotState::WaitingForHeap"))
+      << "and it is the state that is counted, not a guess from the number of slots";
+
+  // The heartbeat's two counters, by the names meshmaster.dk shows them under, from the
+  // connections' own sums over every slot.
+  EXPECT_NE(std::string::npos, text.find("\"observerGaveWay\""));
+  EXPECT_NE(std::string::npos, text.find("\"observerErrors\""));
+  EXPECT_NE(std::string::npos, text.find("link_.heapYields()"));
+  EXPECT_NE(std::string::npos, text.find("link_.transportErrors()"));
+}
+
 // PlatformIO's googletest integration links no gtest_main, so every test file brings its own.
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);

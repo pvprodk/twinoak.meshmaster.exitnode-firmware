@@ -36,7 +36,9 @@ disagree.
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
 where they were, and the contract fixtures' manifest commit is unchanged. The
 library is **0.7.14** and reads a repeater's replies against MeshCore
-`companion-v1.19.0` (`a2921870`), as 0.7.13 did.
+`companion-v1.19.0` (`a2921870`), as 0.7.13 did. One interface is **new and
+additive** (`mm::IExtraCounters`, below): a consumer that never calls its setter
+compiles and sends exactly what it sent before.
 
 Three of the library's own figures moved, all of them to give a Heltec V3 back
 the static RAM it has lost since `v0.6.0` (task p1.32-93). **Nothing of yours
@@ -63,6 +65,21 @@ stops compiling** unless it names `JobRunner::Scratch::data`:
   `out`'s tail must leave at least that much in front of it. A caller whose data
   is in a buffer of its own is unaffected, which is every caller that is not
   `JobRunner`.
+
+And **one new seam, additive** (task p1.32-94):
+
+- **`mm::IExtraCounters`, with `AgentLoop::setExtraCounters(IExtraCounters*)`** —
+  counters of your own in the heartbeat's `errors` object, beside the six this
+  library keeps itself (`mm::kHeartbeatCounters`, 6, and `mm::kExtraCounterCap`,
+  4, are the two new constants). You fill `mm::ExtraCounter{name, value, note}`
+  and the library writes the name you give it after its own six and prints it
+  under the same heading of `errors` at the console; it validates nothing, knows
+  nothing of what you are counting, and copies nothing — every `name` and `note`
+  must outlive the heartbeat. **A consumer that never calls it sends the
+  heartbeat it sent before, byte for byte** (`test/test_envelopes`). The server
+  keeps a row for a counter it has never seen exactly as it keeps one for the
+  six, and shows it in the *Counters* list of the exit node's page, so a name is
+  a thing a person will read: pick it as you would a wire field.
 
 ## v0.7.13
 

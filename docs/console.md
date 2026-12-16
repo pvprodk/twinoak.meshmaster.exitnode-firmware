@@ -37,7 +37,7 @@ test, so it is the session the console accepts, line for line.
 | `erase confirm` | forget every setting. The identity is not a setting and stays, so the exit node keeps its key on meshmaster.dk. Without the word, `erase` refuses and says what the word is |
 | `get flood.scope` | the region every flood carries, and a second line with the region's transport key and the code of a fixed example payload, so two boards can be compared (task p1.8-32, below) |
 | `get mqtt.presets` | the broker presets an `mqttN.preset` can name — `meshview`, `meshmapper`, `custom`, `none` — with each one's broker and sign-in (task p1.7-26) |
-| `get mqtt.status` | the observer's broker slots — two on either board (tasks p1.8-31 and p1.9-37) — one line each: preset or host, state (`waiting-for-wifi`, `waiting-for-clock`, `waiting-for-heap`, `standing-down` — a release is being fetched and every slot is closed until it has ended ([`observer.md`](observer.md#what-it-costs-and-the-order-of-priority)) — `connecting`, `connected`, `backing-off`), since when, published, dropped, queued, connects, refusals, errors, token renewals, how often it gave way to the uplink, and the last error — then the memory rule the slots live under with this board's figures and what the heap is now, the neighbour report's `nbr:` line (task p1.8-33: when the next cycle runs, how the last report went, how many neighbours are in the table and how many answered), the `advert` line (task p1.24-76: the position this node publishes in its own advert, the name it publishes it under and how much of that name an advert has room for, how many have gone and when the last and the next one are - or that no position is set), what the uplink's last call cost, where the TLS buffers are (PSRAM on a V4) and three `stack` lines: the loop task's, which is the same line `status` and the boot print, and the least stack each slot's own task ever had (task p1.7-27, [`observer.md`](observer.md)). A board whose profile opens one slot takes `none` and nothing else in the slots beyond it: `error: mqtt2.preset: this board has memory for one broker only` — neither board this repository builds is one since task p1.9-37 |
+| `get mqtt.status` | the observer's broker slots — two on all three boards (tasks p1.8-31, p1.9-37 and p1.28-81) — one line each: preset or host, state (`waiting-for-wifi`, `waiting-for-clock`, `waiting-for-heap`, `standing-down` — a release is being fetched and every slot is closed until it has ended ([`observer.md`](observer.md#what-it-costs-and-the-order-of-priority)) — `connecting`, `connected`, `backing-off`), since when, published, dropped, queued, connects, refusals, errors, token renewals, how often it gave way to the uplink, and the last error — then the memory rule the slots live under with this board's figures and what the heap is now, the neighbour report's `nbr:` line (task p1.8-33: when the next cycle runs, how the last report went, how many neighbours are in the table and how many answered), the `advert` line (task p1.24-76: the position this node publishes in its own advert, the name it publishes it under and how much of that name an advert has room for, how many have gone and when the last and the next one are - or that no position is set), what the uplink's last call cost, a `handshake` line per slot (task p1.32-94: what that slot's last handshake cost the internal heap - free before, the least during, what it took and how long ago - or that none has been measured on this boot), the `turns` line (which handshaker may go next, how often a call of the uplink has had to wait for a slot's handshake and the longest such wait; a board with PSRAM says it takes no turns), where the TLS buffers are (PSRAM on a V4 or an M7) and three `stack` lines: the loop task's, which is the same line `status` and the boot print, and the least stack each slot's own task ever had (task p1.7-27, [`observer.md`](observer.md)). A board whose profile opens one slot takes `none` and nothing else in the slots beyond it: `error: mqtt2.preset: this board has memory for one broker only` — none of the three boards this repository builds is one since task p1.9-37. **A board that is allowed two and has heap for one runs one**: the second is `waiting-for-heap` with the figures the gate refused it on, `status` reads *1 of 2 slot(s) connected, 1 waiting for heap (not an error)*, and nothing of it is counted as an error |
 | `discover.scopes` | the neighbour table — the repeaters heard at zero hops, each with its SNR, RSSI, when it was last heard and what the last cycle's regions request found — and a cycle of the scope sweep started now: sixty seconds of node discovery, then one anonymous regions request per neighbour, newest first, each a transaction on the airtime budget and none while a job is open; the report goes to every connected broker slot (task p1.8-33, [`observer.md`](observer.md#neighbours)). The observer firmware's command, as typed there |
 
 A refusal is one line starting with `error:` and names what was wrong:
@@ -385,6 +385,26 @@ each (`MqttClient::kTaskStackBytes`) and are measured when an event arrives on
 one; *nothing measured yet* is a slot that has had none. They are in
 `get mqtt.status` alone, where the rest of the observer's memory is read
 ([`observer.md`](observer.md)).
+
+**And the board says so itself when one runs low** (task p1.32-94). Slot 1's
+least-ever-free was **1 716** of its 6 144 a minute after a start on Risskov, a
+Heltec V3, on 16 December, and the only way anybody would have known was to type
+`get mqtt.status` and read the figure. A task whose least-ever-free falls under
+**1 024 bytes** now gets one warn line in the log, under the same `stack:` prefix
+the boot uses:
+
+```
+[+61s] W stack: slot 1 task: 816 of 6144 bytes free at the least, under 1024
+```
+
+**Once, and not again**, however much lower the figure goes: it only falls, so a
+line every pass of the loop would be a line for ever. `dump` has it after the
+fact. The deepest call on that task is mbedtls's parse and verification of the
+broker's certificate chain - the four-certificate chain and its ECDSA P-256
+verification, about 3 KB at this version - so a kilobyte behind that is the
+margin between a stack that holds and a board that restarts without a word.
+Whether 6 144 is the right figure is a board's to say, and this line is the
+board saying it.
 
 ### The `boot` line of `status`, and where the memory went
 

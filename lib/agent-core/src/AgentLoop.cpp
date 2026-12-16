@@ -394,7 +394,7 @@ bool AgentLoop::doHeartbeat() {
   inHeartbeat_ = true;
   Heartbeat hb;
   buildHeartbeat(hb);
-  const ErrorCounter errors[] = {
+  ErrorCounter errors[kHeartbeatCounters + kExtraCounterCap] = {
       {"overheard", mesh_->overheard()},
       {"wifiReconnects", counters_.wifiReconnects},
       {"httpFailures", counters_.httpFailures},
@@ -405,8 +405,22 @@ bool AgentLoop::doHeartbeat() {
       {"resultsDropped", jobs_->resultsDropped()},
       {"reboots", platform_->selfReboots()},
   };
+  int errorCount = kHeartbeatCounters;
+  // And whatever else this consumer counts that this library knows nothing of (task p1.32-94):
+  // the names are the provider's and go out beside the six. **A consumer that gives no provider
+  // sends the six and nothing else**, which is the heartbeat it sent before, byte for byte.
+  if (extraCounters_ != nullptr) {
+    ExtraCounter extra[kExtraCounterCap];
+    const int asked = extraCounters_->fillCounters(extra, kExtraCounterCap);
+    for (int i = 0; i < asked && i < kExtraCounterCap; i++) {
+      if (extra[i].name == nullptr || extra[i].name[0] == '\0') continue;
+      errors[errorCount].name = extra[i].name;
+      errors[errorCount].value = extra[i].value;
+      errorCount++;
+    }
+  }
   hb.errors = errors;
-  hb.errorCount = static_cast<int>(sizeof errors / sizeof errors[0]);
+  hb.errorCount = errorCount;
 
   HeartbeatReply reply;
   // Where an ask's keys are to be copied, if one comes: the store this loop's consumer gave it,
@@ -1576,7 +1590,8 @@ void AgentLoop::report(TextOut& out) const {
 
 void AgentLoop::reportErrors(TextOut& out) const {
   // The six the heartbeat carries, first and by their wire names, so that a figure on the exit
-  // node's page can be found here without a translation.
+  // node's page can be found here without a translation - and then whatever else the consumer
+  // keeps, by the names it gives them (task p1.32-94).
   const IUplink::LinkState link = server_->link();
   out.println("heartbeat the six counters the heartbeat reports, by the names the server shows");
   out.printf("  overheard            %lu  (mesh messages counted and dropped unread - a busy channel, not a fault)\r\n",
@@ -1600,6 +1615,18 @@ void AgentLoop::reportErrors(TextOut& out) const {
              static_cast<unsigned long>(counters_.resultsPosted));
   out.printf("  reboots              %lu  (restarts this firmware asked for; `reboots` says why)\r\n",
              static_cast<unsigned long>(platform_->selfReboots()));
+  // And the consumer's own, by the same wire names and under the same heading (task p1.32-94):
+  // the server keeps a row for a counter it has never seen exactly as it keeps one for these,
+  // and the exit node's page lists it beside them.
+  if (extraCounters_ != nullptr) {
+    ExtraCounter extra[kExtraCounterCap];
+    const int asked = extraCounters_->fillCounters(extra, kExtraCounterCap);
+    for (int i = 0; i < asked && i < kExtraCounterCap; i++) {
+      if (extra[i].name == nullptr || extra[i].name[0] == '\0') continue;
+      out.printf("  %-20s %lld  (%s)\r\n", extra[i].name, extra[i].value,
+                 extra[i].note != nullptr ? extra[i].note : "this board's own");
+    }
+  }
   out.println("beside    counters the server does not get, for a person at the port");
   out.printf("  claims unanswered    %lu\r\n", static_cast<unsigned long>(counters_.claimFailures));
   out.printf("  results not taken    %lu  (at the first attempt)\r\n",

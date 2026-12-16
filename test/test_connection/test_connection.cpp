@@ -6,8 +6,15 @@
 // the log ring after all of it, which must hold counts and reasons and never a token, a password
 // or a payload.
 //
+// Since task p1.32-94 it also drives **the board's turn at a handshake**
+// (src/platform/Handshakes.h): two slots and an uplink over a thousand random steps with no two
+// handshakes overlapping, a call that waits the fifteen-second bound and then goes, the gate
+// asking for what a slot's handshake was measured taking, a V3 that holds one slot and says so,
+// and a board with PSRAM that waits for nothing it did not wait for before.
+//
 // Nothing here opens a socket: the client is `FakeClient` below, the heap two numbers, the clock
-// two counters. The signer is MeshCore's ed25519 with a fixed seed (as test_observer's), so the
+// two counters, and the uplink `FakeUplink` - src/agent/KeepAlive.h's policy over a transport
+// that opens nothing. The signer is MeshCore's ed25519 with a fixed seed (as test_observer's), so the
 // tokens handed to the fake are real tokens and the renewal test can see them change.
 
 #include <gtest/gtest.h>
@@ -30,6 +37,8 @@
 #include "observer/Connection.h"
 #include "observer/Dialect.h"
 #include "observer/Token.h"
+#include "agent/KeepAlive.h"
+#include "platform/Handshakes.h"
 
 using namespace mm::observer;
 
@@ -92,12 +101,22 @@ class FakeClient : public Client {
   size_t outbox = 0;
   bool failOpen = false;
   std::string failReason;
+  // The board's turn and this slot's own handshake (task p1.32-94), as src/net/MqttClient.cpp
+  // holds them: the turn is taken inside open() and let go when **this client** says the
+  // handshake ended - which here is when the test queues the event that ends it, and on a board
+  // is esp-mqtt's own task. `handshake` is what the test says that handshake cost.
+  mm::platform::HandshakeTurn* turn = nullptr;
+  int slot = 0;
+  HandshakeCost handshake;
+  bool handshaking = false;
 
   bool open(const ClientConfig& cfg, char* reason, size_t cap) override {
     if (failOpen) {
       std::snprintf(reason, cap, "%s", failReason.c_str());
       return false;
     }
+    handshaking = true;
+    if (turn != nullptr) turn->slotBegan(slot);
     Opened o;
     o.uri = cfg.uri;
     o.username = cfg.username != nullptr ? cfg.username : "";
@@ -115,6 +134,7 @@ class FakeClient : public Client {
     if (isOpen) closes++;
     isOpen = false;
     events.clear();
+    endHandshake();
   }
   bool publish(const char* topic, const char* payload, size_t len, uint8_t qos, bool retain) override {
     if (!isOpen || !acceptPublish) return false;
@@ -134,12 +154,35 @@ class FakeClient : public Client {
     return e.event;
   }
   size_t outboxBytes() override { return outbox; }
+  bool lastHandshake(HandshakeCost& out) override {
+    out = handshake;
+    return handshake.any;
+  }
+
+  // The handshake has ended, on this client's own side of the seam: the turn goes back and the
+  // figures the test gave stand. Idempotent, as the board's is.
+  void endHandshake() {
+    handshaking = false;
+    if (turn != nullptr) turn->slotEnded(slot);
+  }
 
   // What the broker does, as the test says it:
-  void accept() { events.push_back({ClientEvent::Connected, ErrorKind::Other, ""}); }
-  void refuse(const char* why) { events.push_back({ClientEvent::Refused, ErrorKind::Other, why}); }
-  void fail(ErrorKind kind, const char* why) { events.push_back({ClientEvent::Error, kind, why}); }
-  void drop() { events.push_back({ClientEvent::Disconnected, ErrorKind::Other, ""}); }
+  void accept() {
+    endHandshake();
+    events.push_back({ClientEvent::Connected, ErrorKind::Other, ""});
+  }
+  void refuse(const char* why) {
+    endHandshake();
+    events.push_back({ClientEvent::Refused, ErrorKind::Other, why});
+  }
+  void fail(ErrorKind kind, const char* why) {
+    endHandshake();
+    events.push_back({ClientEvent::Error, kind, why});
+  }
+  void drop() {
+    endHandshake();
+    events.push_back({ClientEvent::Disconnected, ErrorKind::Other, ""});
+  }
   const Opened& lastOpen() const { return opens.back(); }
   int statusPublished() const {
     int n = 0;
@@ -266,6 +309,25 @@ std::string logText() {
   return all;
 }
 
+// ---- the board's turn at a handshake (task p1.32-94) -----------------------------------------
+//
+// `fakeRest` is the seam src/platform/Handshakes.h waits through. On a board it is the core's
+// `delay`, which lets esp-mqtt's task run; here it moves the clock and, after `g_handshakeLooks`
+// looks, lets the slot that holds the turn finish - which is a handshake that takes exactly that
+// long. Set the number beyond what fifteen seconds of looks can reach and the slot's handshake
+// never ends, which is the case the bound exists for.
+//
+// The three globals point into the rig that was built last. Only the tests of this section wait
+// through the seam, and each of them builds one rig.
+class FakeClient;
+mm::platform::HandshakeTurn* g_turn = nullptr;
+FakeClient* g_turnClients = nullptr;
+int g_handshakeLooks = 1;
+int g_restSeenSlot = -1;
+int g_looksLeft = 0;
+
+void fakeRest(uint32_t ms);
+
 // ---- the rig ---------------------------------------------------------------------------------------
 
 const char* const kIata = "AAR";
@@ -283,6 +345,11 @@ struct Rig {
   Connections link;
   ObserverSettings settings;
   std::string pubHex;
+  // One handshake at a time (task p1.32-94), wired exactly as src/main.cpp wires it: every slot's
+  // client takes the turn and the connections ask it, and the board's own answer to whether it
+  // needs to at all lives inside `begin()` - a board with PSRAM takes no turns and nothing of it
+  // waits for anything it did not wait for before.
+  mm::platform::HandshakeTurn turn;
 
   explicit Rig(const BoardProfile& board = kHeltecV4) {
     g_millis = 1000;
@@ -313,6 +380,17 @@ struct Rig {
     env.random = &fakeRandom;
     env.caPem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n";
     env.board = &board;
+    turn.begin(!board.psram, &fakeMillis, &fakeRest);
+    for (int i = 0; i < kSlots; i++) {
+      client[i].slot = i;
+      client[i].turn = &turn;
+    }
+    env.handshakes = &turn;
+    g_turn = &turn;
+    g_turnClients = client;
+    g_handshakeLooks = 1;
+    g_restSeenSlot = -1;
+    g_looksLeft = 0;
     link.begin(clients, env, identity, status, &reportLine, nullptr);
     link.setAdvertSource(&advert);
 
@@ -349,10 +427,69 @@ struct Rig {
     ASSERT_EQ(SlotState::Connected, state(0));
   }
 
+  // What this slot's client says its last handshake cost, as the board's client measures it
+  // (observer::HandshakeCost; src/net/MqttClient.cpp).
+  void measureHandshake(int slot, uint32_t freeBefore, uint32_t lowest) {
+    client[slot].handshake.any = true;
+    client[slot].handshake.freeBefore = freeBefore;
+    client[slot].handshake.lowest = lowest;
+    client[slot].handshake.atMillis = g_millis;
+  }
+
   std::string packetMessage(int n = 0) {
     char buf[64];
     std::snprintf(buf, sizeof buf, "{\"type\":\"PACKET\",\"n\":\"%d\",\"raw\":\"DEADBEEF%04X\"}", n, n);
     return buf;
+  }
+};
+
+void fakeRest(uint32_t ms) {
+  advance(ms);
+  if (g_turn == nullptr) return;
+  const int slot = g_turn->slotHandshaking();
+  if (slot < 0) {
+    g_restSeenSlot = -1;
+    return;
+  }
+  if (slot != g_restSeenSlot) {
+    g_restSeenSlot = slot;
+    g_looksLeft = g_handshakeLooks;
+  }
+  if (g_looksLeft > 0 && --g_looksLeft == 0 && g_turnClients != nullptr) {
+    g_turnClients[slot].accept();  // the broker answered: the handshake is over
+    g_restSeenSlot = -1;
+  }
+}
+
+// The uplink, as this suite sees it: src/agent/KeepAlive.h's policy over a transport that opens
+// nothing. `exchange` is where a handshake of the uplink's actually happens, so it is where the
+// test asks whether a slot is in one at the same time.
+struct FakeUplink : public mm::uplink::Transport {
+  mm::uplink::KeepAlive line;
+  bool alive = false;        // whether the client still sees a kept connection
+  bool answer = true;        // whether the exchange is answered
+  int handshakesSeen = 0;    // exchanges that began on a new connection
+  int overlaps = 0;          // ...with a slot in its own handshake at the same moment
+  uint32_t longestWaitMs = 0;
+
+  bool connected() override { return alive; }
+  void close() override { alive = false; }
+  mm::uplink::Attempt exchange(mm::uplink::Root) override {
+    mm::uplink::Attempt a;
+    if (line.lastHandshook()) {
+      handshakesSeen++;
+      if (g_turn != nullptr && g_turn->slotHandshaking() >= 0) overlaps++;
+    }
+    a.code = answer ? 200 : 0;
+    alive = answer;
+    return a;
+  }
+  void call(mm::platform::HandshakeTurn& turn) {
+    const uint32_t before = turn.stats().uplinkWaitedMs;
+    line.takeTurnsWith(&turn);
+    line.call(*this, mm::uplink::Root::IsrgRootX1, g_epoch);
+    const uint32_t waited = turn.stats().uplinkWaitedMs - before;
+    if (waited > longestWaitMs) longestWaitMs = waited;
   }
 };
 
@@ -518,7 +655,8 @@ TEST(Lost, AConnectionLostReconnectsAfterTheBackoffAndAStableSessionClearsIt) {
   SlotView v = r.link.view(0);
   EXPECT_EQ(SlotState::BackingOff, v.state);
   EXPECT_EQ(1u, v.stats.errors);
-  EXPECT_STREQ("connection lost", v.lastError);
+  // The reason, and the heap at the failure (task p1.32-94, deliverable 5).
+  EXPECT_STREQ("connection lost; heap 204800 free, largest block 102400", v.lastError);
   r.tick(jittered(5000));
   r.tick();
   ASSERT_EQ(SlotState::Connecting, r.state(0));
@@ -551,7 +689,48 @@ TEST(Lost, NoAnswerInSixtySecondsIsAFailure) {
   r.tick(kConnectTimeoutMs + 1);
   r.tick();
   EXPECT_EQ(SlotState::BackingOff, r.state(0));
-  EXPECT_STREQ("no answer from the broker in 60 s", r.link.view(0).lastError);
+  EXPECT_STREQ("no answer from the broker in 60 s; heap 204800 free, largest block 102400", r.link.view(0).lastError);
+}
+
+// **A connect that fails says what the heap was** (task p1.32-94, deliverable 5): the two figures
+// after the reason it already had, in the slot's `last error` - which the heartbeat carries, so
+// MeshMaster's card shows the same words - and in the log line. A sign-in the broker *refused* is
+// the broker's answer and not the board's memory, and carries no figures; and the one reason too
+// long to carry them whole keeps its own words instead of losing their tail.
+TEST(Handshakes, AConnectThatFailsSaysWhatTheHeapWas) {
+  Rig r;
+  r.connectSlot1();
+  g_free = 39896;
+  g_largest = 24564;  // Risskov, 16 December, a quarter of an hour after a start
+  r.client[0].fail(ErrorKind::Other, "transport error (esp 0x0, tls -0x0000)");
+  r.tick();
+  ASSERT_EQ(SlotState::BackingOff, r.state(0));
+  EXPECT_STREQ("transport error (esp 0x0, tls -0x0000); heap 39896 free, largest block 24564", r.link.view(0).lastError);
+  EXPECT_NE(std::string::npos,
+            logText().find("transport error (esp 0x0, tls -0x0000); heap 39896 free, largest block 24564; next attempt in"))
+      << logText();
+  EXPECT_LE(std::strlen(r.link.view(0).lastError), kLastErrorCap - 1) << "the server keeps 120 characters of it";
+
+  // A refusal is the broker's answer: the reason it always had, and no figures.
+  Rig b;
+  b.startSlot1();
+  b.client[0].refuse("bad username or password (CONNACK 4)");
+  b.tick();
+  EXPECT_STREQ("bad username or password (CONNACK 4)", b.link.view(0).lastError);
+
+  // And the longest reason there is keeps its words whole.
+  Rig c;
+  c.settings.slot[0].preset = "custom";
+  c.settings.slot[0].server = "wss://broker.example.net:443/mqtt";
+  c.settings.slot[0].audience = "broker.example.net";
+  c.startSlot1();
+  c.client[0].fail(ErrorKind::ChainNotVerified, "the certificate chain did not verify (flags 0x8)");
+  c.tick();
+  ASSERT_EQ(SlotState::Connecting, c.state(0)) << "the core's bundle is tried once";
+  c.client[0].fail(ErrorKind::ChainNotVerified, "the certificate chain did not verify (flags 0x8)");
+  c.tick();
+  EXPECT_STREQ("refused: the certificate chain ends at no root this firmware carries nor the core's bundle",
+               c.link.view(0).lastError);
 }
 
 TEST(Lost, AClientThatCannotStartBacksOffWithItsReason) {
@@ -562,7 +741,7 @@ TEST(Lost, AClientThatCannotStartBacksOffWithItsReason) {
   r.link.setLinkUp(true);
   r.tick();
   EXPECT_EQ(SlotState::BackingOff, r.state(0));
-  EXPECT_STREQ("no memory for the client", r.link.view(0).lastError);
+  EXPECT_STREQ("no memory for the client; heap 204800 free, largest block 102400", r.link.view(0).lastError);
   EXPECT_EQ(1u, r.link.view(0).stats.errors);
 }
 
@@ -948,8 +1127,297 @@ TEST(Heap, AClientThatRanOutOfMemoryWaitsForHeapRatherThanBackingOff) {
   r.client[0].fail(ErrorKind::NoMemory, "no memory for the TLS session (-0x7f00)");
   r.tick();
   EXPECT_EQ(SlotState::WaitingForHeap, r.state(0));
-  EXPECT_STREQ("no memory for the TLS session (-0x7f00)", r.link.view(0).lastError);
+  // ...and says what the heap was when it failed (task p1.32-94, deliverable 5): the reason it
+  // always had, and then the two figures.
+  EXPECT_STREQ("no memory for the TLS session (-0x7f00); heap 204800 free, largest block 102400",
+               r.link.view(0).lastError);
   EXPECT_EQ(1u, r.link.view(0).stats.errors);
+}
+
+// ---- one handshake at a time, the uplink's included (task p1.32-94) ---------------------------
+
+// The acceptance criterion, as its name: two slots and an uplink driven at random for a thousand
+// steps, with no two handshakes ever overlapping and no call of the uplink's ever waiting longer
+// than the bound. The slots' handshakes take 1 200 ms here (sixty looks of the turn's twenty),
+// which is what a handshake against a broker takes; the case where one never ends is below.
+TEST(Handshakes, NoTwoHandshakesOverlapAndTheUplinkNeverWaitsMoreThanFifteenSeconds) {
+  Rig r(kHeltecV3);
+  r.settings.slot[1].preset = "meshmapper";
+  r.configure();
+  r.link.setLinkUp(true);
+  g_handshakeLooks = 60;  // 60 x kHandshakeLookMs = 1 200 ms: an ordinary handshake
+  FakeUplink uplink;
+
+  uint32_t seed = 0x5A17C0DEu;
+  auto next = [&seed]() {
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+  };
+
+  int bothConnecting = 0;
+  int everConnected = 0;
+  for (int step = 0; step < 1000; step++) {
+    switch (next() % 6) {
+      case 0:
+        r.tick();
+        break;
+      case 1:
+        advance(1000);
+        break;
+      case 2: {
+        const int slot = static_cast<int>(next() % kSlots);
+        if (r.state(slot) == SlotState::Connecting) {
+          if (next() % 4 == 0) {
+            r.client[slot].fail(ErrorKind::Other, "the host did not answer");
+          } else {
+            r.client[slot].accept();
+          }
+        } else if (r.state(slot) == SlotState::Connected && next() % 8 == 0) {
+          r.client[slot].drop();
+        }
+        break;
+      }
+      case 3:
+        uplink.answer = next() % 8 != 0;
+        uplink.call(r.turn);
+        break;
+      case 4:
+        g_free = next() % 2 == 0 ? 200u * 1024u : r.link.gateNeedBytes() - 1;
+        break;
+      default:
+        r.tick(kHeapRecheckMs);
+        break;
+    }
+    // The invariant, after every step: at most one handshake is in flight on this board - the
+    // turn's own answer, and the state machine's.
+    int connecting = 0;
+    for (int i = 0; i < kSlots; i++) {
+      if (r.state(i) == SlotState::Connecting) connecting++;
+      if (r.state(i) == SlotState::Connected) everConnected++;
+    }
+    ASSERT_LE(connecting, 1) << "two slots in a handshake at step " << step;
+    if (connecting > 1) bothConnecting++;
+  }
+
+  EXPECT_EQ(0, bothConnecting);
+  EXPECT_GT(everConnected, 0) << "the run never got a slot connected: it proved nothing";
+  EXPECT_GT(uplink.handshakesSeen, 0) << "the uplink never made a handshake: it proved nothing";
+  EXPECT_EQ(0, uplink.overlaps) << "a call of the uplink's made its handshake while a slot was in one";
+  EXPECT_LE(uplink.longestWaitMs, mm::platform::kHandshakeWaitMs)
+      << "a call waited longer than the bound; the longest was " << uplink.longestWaitMs << " ms";
+  EXPECT_GT(r.turn.stats().uplinkWaits, 0u) << "no call ever had to wait: the test did not reach the rule";
+  EXPECT_EQ(0u, r.turn.stats().uplinkWentAnyway) << "an ordinary handshake ends well inside the bound";
+}
+
+// ...and a slot whose handshake never ends does not hold the uplink for longer than the bound:
+// the call goes, because the uplink is never the one to lose.
+TEST(Handshakes, ACallWaitsTheBoundAndThenGoesAnyway) {
+  Rig r(kHeltecV3);
+  r.startSlot1();
+  ASSERT_EQ(0, r.turn.slotHandshaking()) << "slot 1 holds the turn while it is connecting";
+  g_handshakeLooks = 1000000;  // a handshake that never answers
+  FakeUplink uplink;
+  const uint32_t began = g_millis;
+  uplink.call(r.turn);
+  const uint32_t waited = g_millis - began;
+  EXPECT_GE(waited, mm::platform::kHandshakeWaitMs);
+  EXPECT_LT(waited, mm::platform::kHandshakeWaitMs + 1000u) << "waited " << waited << " ms";
+  EXPECT_EQ(1u, r.turn.stats().uplinkWaits);
+  EXPECT_EQ(1u, r.turn.stats().uplinkWentAnyway);
+  EXPECT_EQ(1, uplink.handshakesSeen) << "the call was made all the same";
+  EXPECT_EQ(0, r.turn.slotHandshaking()) << "and the slot still holds its own turn";
+}
+
+// A call of the uplink that reuses what is kept makes no handshake and waits for nothing.
+TEST(Handshakes, ACallOverAKeptConnectionWaitsForNothing) {
+  Rig r(kHeltecV3);
+  FakeUplink uplink;
+  uplink.call(r.turn);  // the first call: a handshake, with no slot in one
+  ASSERT_EQ(1, uplink.handshakesSeen);
+  r.startSlot1();
+  ASSERT_EQ(0, r.turn.slotHandshaking());
+  g_handshakeLooks = 1000000;
+  const uint32_t began = g_millis;
+  uplink.call(r.turn);  // the second: the connection is kept, so no handshake and no wait
+  EXPECT_EQ(1, uplink.handshakesSeen);
+  EXPECT_EQ(began, g_millis) << "a reused connection must not wait a millisecond";
+  EXPECT_EQ(0u, r.turn.stats().uplinkWaits);
+}
+
+// ---- the gate asks for the handshake (task p1.32-94, deliverable 3) --------------------------
+
+// Until a handshake has been measured on this boot the gate is task p1.8-31's and nothing else;
+// after that it asks for what that handshake actually took, over the floor. The figures below
+// are Risskov's own shape: an uplink whose last call dipped almost nothing over the kept
+// connection, so the sum is small, and a slot handshake of 26 404 bytes, which the sum does not
+// cover.
+TEST(Handshakes, TheGateAsksForWhatASlotsHandshakeWasMeasuredTaking) {
+  Rig r(kHeltecV3);
+  // A small, measured uplink dip: the sum becomes 19 468 + 2 000 + 16 384 + 4 096 = 41 948.
+  r.link.onUplinkCall(40000, 38000, 39900);
+  ASSERT_EQ(2000u, r.link.uplinkDipBytes());
+  ASSERT_EQ(41948u, r.link.gateNeedBytes());
+  EXPECT_FALSE(r.link.lastHandshake().any) << "nothing measured yet: the gate is today's";
+
+  g_free = 42000;
+  g_largest = 60000;
+  r.configure();
+  r.link.setLinkUp(true);
+  r.tick();
+  ASSERT_EQ(SlotState::Connecting, r.state(0)) << "42 000 is over the sum, and no handshake is known";
+
+  // The client measured one: 26 404 bytes, the walk's own slot handshake rounded up to the
+  // uplink's figure. The gate now wants 26 404 + 16 384 = 42 788, which 42 000 is not.
+  r.measureHandshake(0, 100924, 74520);
+  r.client[0].fail(ErrorKind::Other, "the host did not answer");
+  r.tick();
+  ASSERT_EQ(SlotState::BackingOff, r.state(0));
+  ASSERT_EQ(26404u, r.link.view(0).handshake.took()) << "the client's own measurement, read every pass";
+  advance(kMaxBackoffMs);
+  r.tick();
+  ASSERT_EQ(SlotState::WaitingForHeap, r.state(0));
+  EXPECT_STREQ("heap 42000 free, the last handshake took 26404, floor 16384", r.link.view(0).lastError);
+  EXPECT_TRUE(r.link.lastHandshake().any);
+  EXPECT_EQ(26404u, r.link.lastHandshake().took());
+
+  // The memory line says the second condition and the figure it is made of.
+  char line[480];
+  r.link.describeGate(line, sizeof line);
+  EXPECT_NE(std::string::npos, std::string(line).find("; a measured slot handshake took 26404, so free heap >= 42788 too"))
+      << line;
+
+  // And the `handshake` line of `get mqtt.status` says what it cost and how long ago.
+  r.link.describeHandshake(0, line, sizeof line);
+  EXPECT_EQ(0u, std::string(line).find("slot 1: 100924 free before, 74520 the least during (26404 taken), ")) << line;
+  r.link.describeHandshake(1, line, sizeof line);
+  EXPECT_STREQ("slot 2: none measured yet", line);
+
+  // The heap allows it: 42 788 and it opens, on the next look.
+  g_free = 42788;
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  EXPECT_EQ(SlotState::Connecting, r.state(0));
+}
+
+// A board whose heap holds one slot runs one and waits for the other: **no rule picks which
+// broker** - the lower slot is simply the one that opened first, because the slots are tried in
+// order - and waiting-for-heap is not an error (task p1.32-94, deliverable 4). `status`'s own
+// words for it are src/observer/Observer.cpp's, which no host build compiles; test/test_observer
+// greps the line.
+TEST(Handshakes, AV3WithRoomForOneRunsTheLowerSlotAndTheOtherWaits) {
+  Rig r(kHeltecV3);
+  r.settings.slot[1].preset = "meshmapper";
+  g_free = 70000;
+  g_largest = 60000;
+  r.connectSlot1();
+  ASSERT_EQ(SlotState::Connected, r.state(0));
+  // The slot it opened cost the heap what a slot costs, and now there is not enough for a second.
+  g_free = r.link.gateNeedBytes() - 1;
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  EXPECT_EQ(SlotState::WaitingForHeap, r.state(1));
+  EXPECT_EQ(1, r.link.connectedSlots());
+  EXPECT_EQ(2, r.link.configuredSlots());
+  EXPECT_EQ(0u, r.client[1].opens.size()) << "the second slot never opened: nothing failed";
+  EXPECT_EQ(0u, r.link.view(1).stats.errors) << "and nothing is counted as an error";
+  EXPECT_EQ(0u, r.link.view(1).stats.refusals);
+  EXPECT_EQ(0u, r.link.view(1).stats.heapYields) << "it never gave way: it never had a session";
+  EXPECT_EQ(0u, r.link.transportErrors());
+  EXPECT_EQ(0u, r.link.heapYields());
+  // It is still looking, every five seconds, for ever.
+  EXPECT_LE(r.link.view(1).waitMs, kHeapRecheckMs);
+  char line[320];
+  r.link.describe(1, line, sizeof line);
+  EXPECT_NE(std::string::npos, std::string(line).find("waiting for heap since ")) << line;
+
+  // And when the heap allows it, it opens - the higher slot, as the lower one already has its
+  // session and keeps it.
+  g_free = 200 * 1024;
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  EXPECT_EQ(SlotState::Connecting, r.state(1));
+  EXPECT_EQ(SlotState::Connected, r.state(0));
+}
+
+// ---- the two counters the heartbeat carries (task p1.32-94, deliverable 6) --------------------
+
+TEST(Handshakes, TheTwoCountersAreEverySlotsSinceBoot) {
+  Rig r;
+  r.settings.slot[1].preset = "meshmapper";
+  r.connectSlot1();
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  r.client[1].accept();
+  r.tick();
+  ASSERT_EQ(2, r.link.connectedSlots());
+  EXPECT_EQ(0u, r.link.heapYields());
+  EXPECT_EQ(0u, r.link.transportErrors());
+
+  // A call that dipped under the floor: the highest slot gave way.
+  r.link.onUplinkCall(60000, kHeapFloorBytes - 1, 58000);
+  EXPECT_EQ(1u, r.link.heapYields());
+  EXPECT_EQ(0u, r.link.transportErrors());
+
+  // ...and a transport error on the other.
+  r.client[0].fail(ErrorKind::Other, "transport error (esp 0x0, tls -0x0000)");
+  r.tick();
+  EXPECT_EQ(1u, r.link.heapYields());
+  EXPECT_EQ(1u, r.link.transportErrors());
+
+  // A second yield, of the slot that is left: both counters are the sum over the slots.
+  r.link.onUplinkMemoryFailure();
+  EXPECT_EQ(1u, r.link.heapYields()) << "nothing was up to give way";
+  EXPECT_EQ(1u, r.link.transportErrors());
+}
+
+// And the other half: a slot does not begin to connect while a call of the uplink is in flight.
+// On this firmware the two run on the same task, so this is a guard and not a race - and it is
+// the guard that would hold if an observer pass were ever taken from inside a call.
+TEST(Handshakes, ASlotDoesNotBeginAHandshakeWhileACallIsInFlight) {
+  Rig r(kHeltecV3);
+  r.configure();
+  r.link.setLinkUp(true);
+  r.turn.callBegan();
+  r.tick();
+  EXPECT_EQ(SlotState::WaitingForHeap, r.state(0));
+  EXPECT_STREQ("waiting for the uplink's call to end", r.link.view(0).lastError);
+  EXPECT_EQ(0u, r.client[0].opens.size());
+  EXPECT_EQ(1u, r.turn.stats().slotsHeldBack);
+
+  r.turn.callEnded();
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  EXPECT_EQ(SlotState::Connecting, r.state(0));
+}
+
+// **A board with PSRAM waits for nothing it did not wait for before.** Its large mbedtls
+// allocations go to PSRAM, so two handshakes never meet in its internal heap: the turn is begun
+// with `false` and every one of its calls is a no-op. The slot-against-slot rule, which is the
+// state machine's own and not the turn's, is untouched there - the test above it holds that.
+TEST(Handshakes, ABoardWithPsramTakesNoTurns) {
+  Rig r;  // a Heltec V4
+  ASSERT_TRUE(kHeltecV4.psram);
+  EXPECT_FALSE(r.turn.oneAtATime());
+  r.configure();
+  r.link.setLinkUp(true);
+  r.turn.callBegan();
+  r.tick();
+  EXPECT_EQ(SlotState::Connecting, r.state(0)) << "nothing of a V4's waits for a call in flight";
+  EXPECT_EQ(-1, r.turn.slotHandshaking()) << "and no slot of a V4's takes the turn";
+  EXPECT_EQ(0u, r.turn.stats().slotsHeldBack);
+
+  g_handshakeLooks = 1000000;
+  FakeUplink uplink;
+  const uint32_t began = g_millis;
+  uplink.call(r.turn);
+  EXPECT_EQ(began, g_millis) << "and no call of a V4's waits for a slot";
+  EXPECT_EQ(0u, r.turn.stats().uplinkWaits);
+
+  char line[mm::platform::kHandshakeLineCap];
+  r.turn.describe(line, sizeof line);
+  EXPECT_EQ(0u, std::string(line).find("not on this board: its TLS buffers are in psram")) << line;
 }
 
 // ---- the chain -------------------------------------------------------------------------------------

@@ -456,6 +456,46 @@ TEST(Heartbeat, WhatThisFirmwareActuallySendsHasNoJobTypesAndFourCounters) {
       heartbeatJson(hb));
 }
 
+// **The two counters of task p1.32-94, and the heartbeat without them.** The library keeps six
+// counters itself (`mm::kHeartbeatCounters`); a consumer that keeps more hands them over through
+// `IExtraCounters` and the loop writes them after the six, inside the same `errors` object. The
+// acceptance criterion is the first half of this case: a consumer that gives none sends the
+// heartbeat it sent before, **byte for byte** - which is held here by building the body both
+// ways and comparing the two strings with nothing but the two members between them.
+TEST(Heartbeat, TheObserversTwoCountersGoAfterTheSixAndAConsumerWithNoneSendsWhatItAlwaysSent) {
+  EXPECT_EQ(6, mm::kHeartbeatCounters);
+  const mm::ErrorCounter six[] = {{"overheard", 41},          {"wifiReconnects", 2}, {"httpFailures", 0},
+                                  {"observationsDropped", 7}, {"resultsDropped", 0}, {"reboots", 1}};
+  mm::Heartbeat hb;
+  hb.agentVersion = "0.0.0-dev";
+  hb.at = 1790172000u;
+  hb.budget.maxTransactionsPerMinute = 2;
+  hb.budget.minGapSeconds = 20;
+  hb.board = "heltec_v3";
+  hb.errors = six;
+  hb.errorCount = mm::kHeartbeatCounters;
+  const std::string without = heartbeatJson(hb);
+  const char* const sixJson =
+      "\"errors\":{\"overheard\":41,\"wifiReconnects\":2,\"httpFailures\":0,\"observationsDropped\":7,"
+      "\"resultsDropped\":0,\"reboots\":1}";
+  ASSERT_NE(std::string::npos, without.find(sixJson)) << without;
+
+  mm::ErrorCounter eight[mm::kHeartbeatCounters + mm::kExtraCounterCap] = {};
+  for (int i = 0; i < mm::kHeartbeatCounters; i++) eight[i] = six[i];
+  eight[6] = {"observerGaveWay", 2};
+  eight[7] = {"observerErrors", 11};
+  hb.errors = eight;
+  hb.errorCount = mm::kHeartbeatCounters + 2;
+  const std::string with = heartbeatJson(hb);
+
+  // The same body, with the two members at the end of `errors` and nothing else moved.
+  std::string expected = without;
+  expected.replace(expected.find(sixJson), std::strlen(sixJson),
+                   "\"errors\":{\"overheard\":41,\"wifiReconnects\":2,\"httpFailures\":0,\"observationsDropped\":7,"
+                   "\"resultsDropped\":0,\"reboots\":1,\"observerGaveWay\":2,\"observerErrors\":11}");
+  EXPECT_EQ(expected, with);
+}
+
 TEST(Heartbeat, ANullFieldIsLeftOutAndAnEmptyArrayIsNot) {
   mm::Heartbeat hb;
   hb.agentVersion = "0.0.0-dev";
