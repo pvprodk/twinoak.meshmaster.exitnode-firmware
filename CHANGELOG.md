@@ -33,7 +33,36 @@ disagree.
 
 ## v0.7.14
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.14** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.13 did.
+
+Three of the library's own figures moved, all of them to give a Heltec V3 back
+the static RAM it has lost since `v0.6.0` (task p1.32-93). **Nothing of yours
+stops compiling** unless it names `JobRunner::Scratch::data`:
+
+- **`ResultBuffer::kCapacityBytes` is 10 240, where it was 12 288.** It is now
+  `JobRunner::kBodyCap` exactly, which is the invariant that matters: a body
+  longer than the arena is refused and counted as a drop, so the arena holds the
+  largest result this library can write, whole. `mm::kMaxKeptImageLen` is 2 048
+  bytes smaller with it, so a consumer that sizes its `IRetained` store or its
+  image scratch by that constant — which is what `docs/library.md` asks you to
+  do — now needs 2 048 fewer bytes and keeps 2 048 fewer of them across a sleep.
+  A store you sized by hand still works; it is simply larger than it has to be.
+- **`JobRunner::Scratch::data` is a function, `data()`, and the buffer is gone.**
+  The result's data lives in the last `kDataCap` bytes of `Scratch::body`, which
+  already had to hold the data plus the envelope plus the log. `kDataCap` (8 192)
+  and `kBodyCap` (10 240) are unmoved, and so is everything a `ResultWriter` or a
+  `JobContext` sees: `ResultWriter::data(json, len)` takes the same bytes and
+  bounds them the same way. Only code reaching into the scratch itself is
+  affected, and nothing outside the runner has reason to.
+- **`writeJobResult` refuses a report whose envelope would reach a `data` that
+  lives inside `out`.** New constant `mm::kJobResultPrefixCap` (512) is the
+  longest envelope it writes before the data, and a caller keeping the data in
+  `out`'s tail must leave at least that much in front of it. A caller whose data
+  is in a buffer of its own is unaffected, which is every caller that is not
+  `JobRunner`.
 
 ## v0.7.13
 

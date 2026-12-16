@@ -475,6 +475,113 @@ TEST(JobResultReport, ABodyThatDoesNotFitIsRefusedRatherThanCutInHalf) {
   EXPECT_EQ(mm::writeJobResult(r, out, sizeof out), 0u);
 }
 
+// ---------------------------------------------------- the data inside the body (task p1.32-93)
+
+// `JobRunner::Scratch` keeps the result's data in the **tail of the body** rather than in a
+// kDataCap buffer of its own, which is 8 192 bytes of a V3's static RAM. What makes that safe is
+// that `writeJobResult` has written only the envelope by the time it reads the data, and the
+// envelope is shorter than the data's offset. These three hold the arithmetic.
+
+// The longest envelope the runner's own report can put in front of the data, measured rather
+// than counted on: every optional member at its bound, the longest outcome word, a client id
+// that fills the runner's 48-byte buffer and kMaxClaimPathHops hops of seven characters.
+TEST(TheDataInTheBody, TheEnvelopeBeforeTheDataFitsItsBound) {
+  const std::string clientId(47, '9');
+  std::vector<std::string> hopText(mm::kMaxClaimPathHops, std::string(7, 'f'));
+  std::vector<const char*> hops;
+  for (const std::string& h : hopText) hops.push_back(h.c_str());
+
+  mm::JobReport r;
+  r.clientId = clientId.c_str();
+  r.outcome = mm::Outcome::Unauthorized;  // the longest of the six words, with "unreachable"
+  r.startedAt = at("2026-12-16T10:00:05Z");
+  r.finishedAt = at("2026-12-16T10:00:09Z");
+  r.hasPathUsed = true;
+  r.pathUsed = hops.data();
+  r.pathCount = mm::kMaxClaimPathHops;
+  r.hasHops = true;
+  r.hops = mm::kMaxClaimPathHops;
+  r.hasRttMs = true;
+  r.rttMs = 2147483647;
+  r.transactions = 2147483647;
+  const std::string data = "{\"x\":1}";
+  r.data = data.c_str();
+
+  std::vector<char> out(mm::JobRunner::kBodyCap);
+  const std::size_t len = mm::writeJobResult(r, out.data(), out.size());
+  ASSERT_GT(len, 0u);
+  const std::string body(out.data(), len);
+  const std::size_t key = body.find("\"data\":");
+  ASSERT_NE(key, std::string::npos);
+  // Everything up to and including `"data":` is what stands in front of the data.
+  const std::size_t prefix = key + 7;
+  EXPECT_LE(prefix, mm::kJobResultPrefixCap) << "the envelope is " << prefix << " characters";
+  // And the bound is what the scratch leaves in front of the data, so the one fits the other.
+  EXPECT_LE(mm::kJobResultPrefixCap, mm::JobRunner::kDataOffset);
+  EXPECT_EQ(mm::JobRunner::kDataOffset, mm::JobRunner::kBodyCap - mm::JobRunner::kDataCap);
+}
+
+// The data written in the body's own tail gives the same result as the data written beside it:
+// the copy forward over the envelope reads every byte unharmed, including the largest data the
+// runner can make.
+TEST(TheDataInTheBody, DataInTheTailWritesTheSameResultAsDataBeside) {
+  std::string data = "{\"values\":[";
+  while (data.size() < mm::JobRunner::kDataCap - 16) data += "{\"k\":\"v\"},";
+  data.erase(data.size() - 1);
+  data += "]}";
+  ASSERT_LT(data.size(), mm::JobRunner::kDataCap);
+
+  mm::JobReport r;
+  r.clientId = "12345-aabbccdd";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-12-16T10:00:05Z");
+  r.finishedAt = at("2026-12-16T10:00:09Z");
+  r.transactions = 1;
+  r.log = "one line\nand another";
+
+  // Beside: the data in a buffer of its own, which is what the runner did until task p1.32-93.
+  std::vector<char> beside(mm::JobRunner::kBodyCap);
+  r.data = data.c_str();
+  const std::size_t wasLen = mm::writeJobResult(r, beside.data(), beside.size());
+  ASSERT_GT(wasLen, 0u);
+
+  // And in the tail, exactly where `Scratch::data()` points.
+  std::vector<char> body(mm::JobRunner::kBodyCap);
+  char* tail = body.data() + mm::JobRunner::kDataOffset;
+  std::memcpy(tail, data.c_str(), data.size() + 1);
+  r.data = tail;
+  const std::size_t len = mm::writeJobResult(r, body.data(), body.size());
+  ASSERT_GT(len, 0u);
+
+  EXPECT_EQ(std::string(body.data(), len), std::string(beside.data(), wasLen));
+  EXPECT_NE(std::string(body.data(), len).find("\"data\":{\"values\":["), std::string::npos);
+}
+
+// And an envelope that would run past the data is refused whole rather than copying bytes it had
+// written over: the caller's "did not fit" path, which every caller has.
+TEST(TheDataInTheBody, AnEnvelopeThatReachesTheDataIsRefusedWhole) {
+  mm::JobReport r;
+  r.clientId = "12345-aabbccdd";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-12-16T10:00:05Z");
+  r.finishedAt = at("2026-12-16T10:00:09Z");
+
+  std::vector<char> body(1024);
+  // Sixteen bytes in, which no envelope ever ends before.
+  char* tooEarly = body.data() + 16;
+  const char kJson[] = "{\"x\":1}";
+  std::memcpy(tooEarly, kJson, sizeof kJson);
+  r.data = tooEarly;
+  EXPECT_EQ(mm::writeJobResult(r, body.data(), body.size()), 0u);
+
+  // The same data at the offset the scratch uses is written as it always was.
+  std::vector<char> ok(mm::JobRunner::kBodyCap);
+  char* tail = ok.data() + mm::JobRunner::kDataOffset;
+  std::memcpy(tail, kJson, sizeof kJson);
+  r.data = tail;
+  EXPECT_GT(mm::writeJobResult(r, ok.data(), ok.size()), 0u);
+}
+
 // ------------------------------------------------------------------ the values, from the wire
 
 // What the .NET agent's StatusHandler makes of tests/fixtures/companion/status-response.hex, as

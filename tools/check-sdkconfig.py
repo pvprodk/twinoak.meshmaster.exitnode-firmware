@@ -108,6 +108,20 @@ ALLOWED: dict[str, tuple[str | None, str | None, str]] = {
     # the weak getArduinoLoopTaskStackSize() of cores/esp32/main.cpp, in bytes on this port.
     "ARDUINO_LOOP_STACK_SIZE": ("8192", "16384",
         "the loop task is the task everything this firmware does runs on, nested - the console's command, the agent's call, the TLS handshake, a release's signature - and 8 192 bytes is what 0.7.3 did not start in; nobody has measured what 16 384 leaves, which is why the boot and `status` now print the least that was ever free (src/platform/LoopStack.h)"),
+    # Task p1.32-93. The one key of the Wi-Fi section this repository moves, and it is heap and
+    # not static RAM: the ESP-IDF's own Kconfig says each static TX buffer is "fixed to about
+    # 1.6KB" and that they "are allocated when WiFi is initialized and released when WiFi is
+    # de-initialized", so eight of them are 12 800 bytes of a V3's internal heap taken at
+    # esp_wifi_init() and held for ever (task p1.32-92's table of what the start keeps).
+    "ESP32_WIFI_STATIC_TX_BUFFER_NUM": ("8", "4",
+        "each static TX buffer is about 1.6 KB, taken when WiFi starts and held until it stops; four of them "
+        "are 6 400 bytes of internal heap a Heltec V3 keeps instead, which is what task p1.32-93 is about. "
+        "The ESP-IDF's range is 1 to 64 and its own default is 16 - the Arduino core had already halved it to "
+        "8 - and what this firmware sends is small and infrequent beside what it receives: the 1.4 MB a "
+        "release's fetch reads is RX, and TX is a heartbeat, a result, a settings report and an MQTT publish, "
+        "none of them eight 1.6 KB frames at once. Static TX and not dynamic because the choice that selects "
+        "dynamic depends on !SPIRAM_USE_MALLOC and PSRAM is on for the ThinkNode M7, and not the RX buffers "
+        "because CONFIG_ESP32_WIFI_RX_BA_WIN is 16 and the ESP-IDF asks for twice the static RX count"),
     "SPI_FLASH_DANGEROUS_WRITE_ALLOWED": (None, "y",
         "the other half of that one choice; what the guard used to do is done instead by three files of src/ and lib/ and no fourth - src/platform/TableFlash.cpp, which holds the address and the length of the partition table's own sector as constants of its own and refuses anything outside it, src/platform/OtaSlot.cpp, which holds the framework's OTA writer and is bounded by the application partition that is not running, and src/platform/BootChoice.cpp, which holds the boot choice and the two rollback marks (task p1.15-60) - and test/test_flash_writes fails the build when one of those calls is anywhere but the file named for it"),
 }

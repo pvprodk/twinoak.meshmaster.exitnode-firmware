@@ -222,10 +222,23 @@ class JobRunner {
   // p1.5-15 these were file statics of JobRunner.cpp; as the runner's they are still allocated
   // once by the board (main.cpp's `jobs` is a namespace-scope object), a second runner in a host
   // test gets its own, and the library puts no globals in a translation unit it does not control.
+  // **The data lives in the tail of the body** (task p1.32-93), and not in a buffer of its own.
+  // The body has always carried the data plus the envelope plus the log - the static_assert below
+  // has said so since task p1.5-15 - so a second kDataCap buffer beside it was 8 192 bytes of a
+  // V3's static RAM holding a copy of what the body was about to hold. A handler writes its
+  // result at `kDataOffset`, and `writeJobResult` copies it forward over the envelope it has just
+  // written; agent/JobEnvelopes.h's `kJobResultPrefixCap` is what keeps that copy behind the data
+  // it is reading, and the assert below holds the two together. Nothing else changes: the body is
+  // the size it was, so a result too large for it is refused exactly as it was before.
+  static constexpr size_t kDataOffset = kBodyCap - kDataCap;
+
   struct Scratch {
     ClaimedJob jobs[kClaimMax];
-    char data[kDataCap];
     char body[kBodyCap];
+    // The result's data, which is the body's last kDataCap bytes. A function and not a member, so
+    // that there is one of it and nothing can take the body's front for the data by accident.
+    char* data() { return body + kDataOffset; }
+    const char* data() const { return body + kDataOffset; }
     JobLog log;
     Neighbour neighbours[kMaxNeighbours];
     LppReading readings[kMaxLppReadings];
@@ -259,6 +272,14 @@ class JobRunner {
   };
   static_assert(kDataCap >= kMinConfigReadResultCap, "the config read's result must always be writable");
   static_assert(kBodyCap > kDataCap + sizeof(JobLog), "the body carries the data, the envelope and the log");
+  static_assert(kDataOffset >= kJobResultPrefixCap,
+                "the envelope writeJobResult writes before the data must fit in front of the data");
+  // **Every result this runner can write fits the offline buffer whole** (task p1.32-93): a body
+  // longer than the arena is refused and counted as a drop, and the one result that most needs
+  // keeping while the server is away is the largest. This is why `ResultBuffer::kCapacityBytes`
+  // is the figure it is.
+  static_assert(ResultBuffer::kCapacityBytes >= kBodyCap,
+                "the offline buffer must hold the largest result the runner can write");
 
   void begin(IMesh& mesh, IUplink& server, IPlatform& platform, void (*pump)());
   void setIdentity(const char* publicKeyHex);

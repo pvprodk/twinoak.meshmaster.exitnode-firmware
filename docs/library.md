@@ -818,7 +818,7 @@ the offline buffer — which is RAM. (A result the server **refused** waits for
 nothing: it is dropped where it was refused, §4.3.) On a device that deep-sleeps between wakes
 the RAM goes with the sleep, so until pile 1.6 the result was lost and its job
 stayed leased until the server's lease lapsed; the adverts a wake could not post
-went the same way. `WakeState` cannot carry them — twelve kilobytes of results
+went the same way. `WakeState` cannot carry them — ten kilobytes of results
 against an RTC memory that is nearly full — so this seam carries them instead,
 into whatever you have: a flash region, an NVS blob, a file. The library neither
 knows nor includes any of them.
@@ -1504,6 +1504,15 @@ agent.setSettingsProvider(&settings, &askStore, settingsBody, sizeof settingsBod
 // or never call it, and nothing changes
 ```
 
+The body need not be a buffer of its own. The library writes a report or a result
+into it and posts it inside **one** pass of its settings step, with no call of its
+own in between, and it keeps no pointer into it afterwards — so a buffer your
+uplink already has for something that is never live at the same time will do. The
+Heltec hands it the one buffer its own `AgentClient` reads a reply into
+(`mm::AgentClient::callScratch()`, task p1.32-93), which is 7 168 bytes it does not
+hold twice. The ask store above is the one that **must** be yours and must outlive
+the loop.
+
 Eight things to know, and then it is done:
 
 - **Absent is a first-class answer, and here it is also a lock.** No provider, or
@@ -1826,7 +1835,7 @@ tag** the first heading of `CHANGELOG.md` is that release's own. Report both ver
 | add a method to `IUplink` **with a body** — `postUpdateResult` (task p1.15-61), `postSettingsReport` and `postSettingsResult` (task p1.25-77) | **nothing stops compiling.** It is the one way a call can be added to that seam without breaking every tree that pins it, and each is only ever called for a consumer that gave the loop the provider it belongs to (§6.5, §6.6). Override it when you want the call; ignore it and your unit is as it was |
 | add an optional heartbeat member behind a provider — the `observer` (§6.1), the `update` (§6.5), the `settings` (§6.6) | **nothing stops compiling**, and the body does not move by a byte until you hand the loop a provider. The fixtures' manifest commit moves, which is the row above |
 | **add a member to a struct the library fills for you** - `HeartbeatReply`'s `settings` and the `settingsStore` it is read into (task p1.25-77) | **nothing stops compiling, and no interface moves**: the struct is the library's to size and yours only to declare. It is **48 bytes larger** - 312 to 360, the same on a 64-bit host and on an ESP32 build - so a frame that holds one grows with it: on this firmware's boards those are `AgentLoop::doHeartbeat` (672 bytes) and `mm::parseHeartbeatReply` (928), both well inside the 1 024 its frame rail allows. The keys of an ask are **not** in it: they go in a `mm::SettingsAskKeys` of yours (2 248 bytes), handed over with the provider, so a consumer that gives none pays one pointer. The one field of the struct *you* may fill is `settingsStore`, and the loop fills it for you |
-| **widen a bounded field of a struct the library fills, and add a flag beside it** - `OwnerInfoReply::firmware` from 24 to 64 characters and `firmwareCut` (task p1.23-75) | **nothing stops compiling, and no interface moves**: the struct is the library's to size and yours only to declare. Two things move with it. It is **40 characters and one `bool` larger** - 181 bytes to 222 - so a frame or a static that holds one grows with it: on the first consumer it is a local of the status job, whose frame goes from 384 bytes to 416 on both ESP32 builds. And the **status result** it is written into is up to 40 characters longer, so anything of yours that counts a result's bytes needs the room: the library's own figures are `JobRunner::kDataCap` (8 192) and `ResultBuffer::kCapacityBytes` (12 288), both unmoved, and the widest status result this library can write is 583 bytes. Size nothing of this by hand: `mm::kMaxFirmwareVersionLen` is the width, and it is the same constant as `mm::kMaxConfigTextLen`, the `ver` reply's - which is the point of the change, because an exit node that read one firmware at two widths told the server two firmwares |
+| **widen a bounded field of a struct the library fills, and add a flag beside it** - `OwnerInfoReply::firmware` from 24 to 64 characters and `firmwareCut` (task p1.23-75) | **nothing stops compiling, and no interface moves**: the struct is the library's to size and yours only to declare. Two things move with it. It is **40 characters and one `bool` larger** - 181 bytes to 222 - so a frame or a static that holds one grows with it: on the first consumer it is a local of the status job, whose frame goes from 384 bytes to 416 on both ESP32 builds. And the **status result** it is written into is up to 40 characters longer, so anything of yours that counts a result's bytes needs the room: the library's own figures are `JobRunner::kDataCap` (8 192) and `ResultBuffer::kCapacityBytes` (10 240, task p1.32-93), both unmoved, and the widest status result this library can write is 583 bytes. Size nothing of this by hand: `mm::kMaxFirmwareVersionLen` is the width, and it is the same constant as `mm::kMaxConfigTextLen`, the `ver` reply's - which is the point of the change, because an exit node that read one firmware at two widths told the server two firmwares |
 | change `WakeState`'s layout | `WakeState::kVersion` goes up, and `restore()` refuses your stored blob rather than misreading it. You lose a backoff across one sleep, which is the right failure |
 | change the kept image's layout (§5.1) | `kKeptImageVersion` goes up. A version this library knows is read — `0.7.2` reads version 1 as an image with no batch pending, so that update costs nothing — and any other is refused whole, counted, and written over by the next wake, which loses what one sleep kept, once, and says so |
 

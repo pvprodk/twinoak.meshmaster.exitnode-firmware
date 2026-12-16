@@ -82,6 +82,14 @@ constexpr size_t kSettingsBodyCap = 7168;
 // table rather than trusting this comment.
 constexpr size_t kHeartbeatReplyCap = 6144;
 
+// **The one buffer a call of the uplink works in** (task p1.32-93), which is the larger of the two
+// figures above. A report is written into it and posted in the same pass of `AgentLoop::doSettings`
+// - nothing that reads a reply into it is in flight while it is - and a reply is read into it and
+// parsed into a `HeartbeatReply` of plain members before the call returns, so neither outlives the
+// other. `mm::AgentClient::callScratch()` is where it lives; `src/main.cpp` hands the provider that
+// same buffer rather than a second one of its own, which is 6 144 bytes of a V3's static RAM.
+constexpr size_t kCallScratchCap = kSettingsBodyCap > kHeartbeatReplyCap ? kSettingsBodyCap : kHeartbeatReplyCap;
+
 // The names of the keys one ask set, as `status` and the log print them: every reported key's name
 // with ", " between, which is what the longest possible ask comes to.
 constexpr size_t kAppliedKeysCap = 512;

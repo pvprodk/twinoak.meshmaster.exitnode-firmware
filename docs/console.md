@@ -418,7 +418,7 @@ same board at 120 392 on 2 November, and its *min ever* was already 10 828:
 under the 16 384 the observer's heap gate exists to keep. The start alone had
 taken it there, and no figure the board could print said which part of the
 start did it. Half of the fall is the image's own static RAM, which grew from
-189 452 bytes at `v0.6.0` to 223 308 today (`tools/check-ram.py`, which is now a
+189 452 bytes at `v0.6.0` to 223 308 at 0.7.13, and back to 196 756 at 0.7.14 (task p1.32-93) (`tools/check-ram.py`, which is now a
 rail of every build); the other half is the heap, and the `boot` line is the
 only place it is ever read.
 

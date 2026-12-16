@@ -40,6 +40,38 @@ constexpr size_t kBodyCap = 2048;                  // the config and other answe
 // sent is handed over truncated and refused whole - but it is read into this buffer first, which
 // is why the figure is the server's bound and not the library's.)
 
+// **The one reply buffer** (task p1.32-93). The four calls that read a reply of any size -
+// `fetchConfig`, `postHeartbeat`, `postObservations` and `claimJobs` - had a static buffer each,
+// 2 048 + 6 144 + 2 048 + 6 144 = 16 384 bytes of a V3's static RAM held for four buffers
+// of which at most one ever has anything in it: `AgentLoop` makes **one blocking call at a time**
+// and always has (agent/AgentLoop.h; the loop is single-threaded and a call returns before the
+// next begins), which is why `g_jobReply` below has been shared by three calls since task
+// p1.5-15. This is the same decision over the large four, and it gives a V3 back 10 240 bytes.
+// The cap is the largest use there is, which is the settings report of the next paragraph.
+//
+// Each call takes it **by reference** and not by pointer, so `sizeof body` is still the buffer's
+// size and every `sizeof body` in this file says `kReplyCap`; a pointer would have made each of
+// them four bytes and every call would read four bytes of a reply. The one request buffer that is
+// filled *while* a reply is being read - `postHeartbeat`'s
+// `requestJson` - is **not** in here and must never be: the body is handed to `call()` with the
+// request still in flight.
+//
+// **And the settings report shares it too** (the same task). `src/main.cpp` used to hold a
+// `settingsBody` of `kSettingsBodyCap` beside these four, which was a third 7 168-byte buffer for
+// a body written and posted inside one pass of `AgentLoop::doSettings()` - with no call that reads
+// a reply into this buffer in flight while it is, and with the report's own reply going into
+// `g_jobReply` below. So the buffer is the larger of the two figures, 7 168, and serves both: a V3
+// has 6 144 more bytes for it.
+//
+// What makes it safe to hand out is that **nothing keeps a pointer into it across a call**: a
+// heartbeat's reply is parsed into a `HeartbeatReply` of plain members (agent/ConfigReply.h), a
+// claim is parsed in place and the job keeps its own copies, and a config's reply is copied into
+// `config_`. test/test_buffers holds that this file has exactly one buffer of over 2 048 bytes.
+constexpr size_t kReplyCap = settings::kCallScratchCap;  // 7 168: the settings report's, the largest
+static_assert(kReplyCap >= kBodyCap, "the shared reply buffer holds the smaller replies too");
+static_assert(kReplyCap >= settings::kHeartbeatReplyCap, "and a heartbeat's reply, ask and all");
+char g_replyBody[kReplyCap];
+
 // The lowest free heap seen during a call (task p1.8-30) is read from src/platform/TlsHeap.h's
 // wrapper of mbedtls's allocator, which every allocation mbedtls makes passes through - the
 // handshake's certificate chain, the content buffers, the session's keys - with a
@@ -488,8 +520,10 @@ bool AgentClient::getStreamed(const char* endpoint, const char* rangeHeader, con
   return reachable;
 }
 
+char* AgentClient::callScratch() { return g_replyBody; }
+
 bool AgentClient::fetchConfig() {
-  static char body[kBodyCap];
+  auto& body = g_replyBody;
   size_t bodyLen = 0;
   Call c;
   const uint32_t heapBefore = ESP.getFreeHeap();
@@ -564,7 +598,7 @@ bool AgentClient::postHeartbeat(const Heartbeat& hb, HeartbeatReply& reply) {
     return false;
   }
 
-  static char body[settings::kHeartbeatReplyCap];
+  auto& body = g_replyBody;
   size_t bodyLen = 0;
   Call c;
   if (!call("POST", "/agent/v1/heartbeat", requestJson, len, body, sizeof body, bodyLen, c)) {
@@ -588,7 +622,7 @@ bool AgentClient::postHeartbeat(const Heartbeat& hb, HeartbeatReply& reply) {
 }
 
 bool AgentClient::postObservations(const char* requestBody, size_t len, int& accepted, bool& duplicate) {
-  static char body[kBodyCap];
+  auto& body = g_replyBody;
   size_t bodyLen = 0;
   Call c;
   accepted = 0;
@@ -644,9 +678,10 @@ bool AgentClient::claimJobs(ClaimedJob* jobs, int max, int& count, int transacti
 
   // Two jobs with a label, a path and an idempotency key is about a kilobyte, and a config.apply
   // whose plan holds the region loader's sequence (task 05: forty-odd lines of fifty bytes each
-  // as JSON) is three more; this is room for the claim the server may hand over and no more,
-  // and a longer one is cut and reported.
-  static char body[6144];
+  // as JSON) is three more; the 6 144 bytes this had of its own until task p1.32-93 were room for
+  // the claim the server may hand over and no more, and a longer one is cut and reported. The
+  // shared buffer above is `kReplyCap`, 7 168, so it is never less.
+  auto& body = g_replyBody;
   size_t bodyLen = 0;
   Call c;
   if (!call("POST", "/agent/v1/jobs/claim", request, requestLen, body, sizeof body, bodyLen, c)) {

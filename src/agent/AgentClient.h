@@ -76,6 +76,13 @@ class AgentClient : public IUplink, private uplink::Transport {
 
   void begin(SettingsStore& settings, AgentClock& clock, Link& link, const char* agentVersion);
 
+  // **The one buffer a call works in** (task p1.32-93): `mm::settings::kCallScratchCap` bytes,
+  // shared by the four calls that read a large reply and lent to whoever writes a body that is
+  // posted and then done with. The loop makes one blocking call at a time, so no two of those
+  // uses overlap; `src/main.cpp` hands it to the settings provider instead of declaring a second
+  // buffer of the same size. Nothing may keep a pointer into it across a call.
+  static char* callScratch();
+
   // After `set meshmaster.*`: re-read the URL, forget the last outcome, drop the kept connection.
   void reconfigure();
 

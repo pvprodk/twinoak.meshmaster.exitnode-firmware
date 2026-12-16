@@ -166,14 +166,19 @@ mm::update::Asked asked;
 // This board's settings, as its page on meshmaster.dk sees them (task p1.25-78). It is the loop's
 // `ISettingsProvider`: the heartbeat's `settings` member and its revision come from it, the ask in
 // the reply goes to it, and the report and the result are posted for it. The machine is portable
-// (src/settings/Reported.h) and its one seam is the store below; the two buffers are the RAM the
-// library allocates none of, and they are this file's because the library's rule is that the
-// caller owns them.
+// (src/settings/Reported.h) and its one seam is the store below; the buffers are the RAM the
+// library allocates none of, and the caller owns them, which is the library's rule. Since task
+// p1.32-93 there is one of this file's own - the ask store below - and the body a report is
+// written into is the uplink client's own call buffer, lent for the one pass that writes and
+// posts it.
 mm::settings::Reported reported;
-// Where an ask's keys are copied as a reply is read, and where a report or a result is written
-// before it goes out. Statics, because the loop keeps the pointers for as long as it runs.
+// Where an ask's keys are copied as a reply is read. A static, because the loop keeps the pointer
+// for as long as it runs. **Where a report or a result is written** is not a buffer of this file's
+// since task p1.32-93: it is `mm::AgentClient::callScratch()`, the one buffer a call works in, which
+// a report is written into and posted from inside one pass of `AgentLoop::doSettings()` with
+// nothing else of the uplink in flight. A second 7 168-byte buffer here was 7 168 bytes of a V3's
+// static RAM for a body that is never live at the same time as a reply.
 mm::SettingsAskKeys settingsAskKeys;
-char settingsBody[mm::settings::kSettingsBodyCap];
 
 uint32_t uplinkMemoryFailuresSeen = 0;  // AgentClient::memoryFailures() as last handed to the observer
 uint32_t uplinkCallsSeen = 0;           // KeepAlive's call count as last handed to the observer's gate (task p1.8-31)
@@ -1522,7 +1527,8 @@ void setup() {
     settingsSeams.applied = &onSettingChanged;
     settingsSeams.runningFallback = &runningFallbackFor;
     reported.begin(settingsSeams);
-    agent.setSettingsProvider(&reported, &settingsAskKeys, settingsBody, sizeof settingsBody);
+    agent.setSettingsProvider(&reported, &settingsAskKeys, mm::AgentClient::callScratch(),
+                              mm::settings::kCallScratchCap);
   }
   if (!server.configured()) LOG_I("server: not configured; set meshmaster.token (meshmaster.url is https://meshmaster.dk unless set)");
 #ifdef DISPLAY_CLASS

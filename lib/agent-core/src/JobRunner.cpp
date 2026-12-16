@@ -19,7 +19,7 @@ namespace {
 // hold this file's text, and these names are in it - so each is the scratch's member under its
 // old name, and nothing else in this file is a macro.
 #define g_jobs (scratch_.jobs)
-#define g_data (scratch_.data)
+#define g_data (scratch_.data())
 #define g_body (scratch_.body)
 #define g_log (scratch_.log)
 #define g_neighbours (scratch_.neighbours)
@@ -2281,8 +2281,8 @@ class JobRunner::ExtensionJob : public JobContext, public ResultWriter {
       dataLen_ = 0;
       return false;
     }
-    std::memcpy(runner_.scratch_.data, json, len);
-    runner_.scratch_.data[len] = '\0';
+    std::memcpy(runner_.scratch_.data(), json, len);
+    runner_.scratch_.data()[len] = '\0';
     dataLen_ = len;
     return true;
   }

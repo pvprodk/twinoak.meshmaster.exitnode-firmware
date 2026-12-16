@@ -20,13 +20,18 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <string>
+#include <vector>
 
 #include <agent/Backoff.h>
 #include <agent/LogRing.h>
 #include <agent/JobEnvelopes.h>
+#include <agent/JobRunner.h>
 #include <agent/ResultBuffer.h>
 #include <agent/ServerPolicy.h>
+
+#include "settings/Reported.h"
 
 #ifndef PROJECT_DIR
 #error "PROJECT_DIR must be defined; platformio.ini's [env:native] does it"
@@ -140,6 +145,25 @@ TEST(ResultBuffer, AResultLargerThanTheWholeBufferIsRefusedAndKeepsTheRest) {
   long long id = 0;
   EXPECT_EQ("{\"clientId\":\"7-x\"}", oldestOf(b, id)) << "dropping everything for one result would be worse";
   EXPECT_EQ(7, id);
+}
+
+// **The arena holds the largest result this firmware can write, whole** (task p1.32-93): that
+// is what its size is, and not a round number. A result longer than the arena is refused and
+// counted as a drop - the case above - and the one result that most needs keeping while the
+// server is away is the long `config.read` that a board makes when the server comes back to find
+// the job it asked for already run. The runner's own static_assert says the same thing; this
+// says it where a reader of the tests can see it.
+TEST(ResultBuffer, ItHoldsTheLargestResultTheRunnerCanWriteWhole) {
+  EXPECT_GE(mm::ResultBuffer::kCapacityBytes, mm::JobRunner::kBodyCap);
+  EXPECT_EQ(mm::ResultBuffer::kCapacityBytes, mm::JobRunner::kBodyCap)
+      << "the arena is the largest body and no more: anything over is the tail of a second result "
+         "and 2 048 bytes of a V3's static RAM";
+
+  mm::ResultBuffer b;
+  const std::string largest = body('C', mm::JobRunner::kBodyCap);
+  EXPECT_TRUE(b.push(9, largest.c_str(), largest.size())) << "the largest result fits the arena";
+  EXPECT_EQ(0u, b.dropped());
+  EXPECT_EQ(1u, b.count());
 }
 
 TEST(ResultBuffer, ItSurvivesBeingDrainedAndFilledAgain) {
@@ -361,6 +385,119 @@ TEST(LogRing, TheLogWritesEveryLineIntoTheRingAndNothingElseDoes) {
   ASSERT_NE(printed, std::string::npos) << "the log no longer prints one formatted line";
   ASSERT_NE(kept, std::string::npos) << "the log no longer keeps what it printed";
   EXPECT_LT(printed, kept) << "the ring gets the bytes the port got, after the port got them";
+}
+
+// ---- one reply buffer, taken in turn (task p1.32-93) -----------------------------------------
+
+// Four calls of src/agent/AgentClient.cpp read a reply that can run to kilobytes - the config,
+// the heartbeat, the observations and the claim - and until task p1.32-93 each had a
+// `static char body` of its own: 2 048 + 6 144 + 2 048 + 6 144 = 16 384 bytes of a V3's static
+// RAM for four buffers of which at most one ever holds anything. `AgentLoop` makes **one
+// blocking call at a time**, which is why the three short per-job POSTs have shared `g_jobReply`
+// since task p1.5-15; these four share `g_replyBody`, and a V3 has 10 240 bytes back.
+//
+// The rail is this: the file has exactly one buffer of over 2 048 bytes.
+TEST(OneReplyBuffer, TheClientHasOneBufferOverTwoKilobytesAndTheFourCallsTakeIt) {
+  const std::string client = readFile(fs::path(PROJECT_DIR) / "src/agent/AgentClient.cpp");
+  ASSERT_FALSE(client.empty());
+
+  // Every `char <name>[<cap>]` of the file whose cap is a number: the ones over 2 048 are the
+  // large buffers, and there is to be one.
+  const std::regex decl(R"((?:static\s+)?char\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([0-9]+)\s*\])");
+  std::vector<std::string> large;
+  for (std::sregex_iterator it(client.begin(), client.end(), decl), end; it != end; ++it) {
+    const std::size_t cap = std::stoul((*it)[2].str());
+    if (cap > 2048) large.push_back((*it)[1].str() + "[" + (*it)[2].str() + "]");
+  }
+  EXPECT_TRUE(large.empty()) << "a second large buffer is back in AgentClient.cpp: "
+                             << (large.empty() ? std::string("-") : large[0])
+                             << ". The four calls take turns at g_replyBody; a buffer of its own "
+                                "costs a V3 the bytes task p1.32-93 gave it back.";
+
+  // And the one that is there is the shared reply, sized by the table's own figure rather than
+  // by a number written here.
+  EXPECT_NE(client.find("char g_replyBody[kReplyCap];"), std::string::npos);
+  EXPECT_NE(client.find("constexpr size_t kReplyCap = settings::kCallScratchCap;"), std::string::npos);
+
+  // The four calls take it by reference, so `sizeof body` is still the buffer's size: a pointer
+  // here would make every `sizeof body` in the file four bytes and every call would read four
+  // bytes of a reply.
+  std::size_t taken = 0;
+  for (std::size_t at = client.find("auto& body = g_replyBody;"); at != std::string::npos;
+       at = client.find("auto& body = g_replyBody;", at + 1)) {
+    taken++;
+  }
+  EXPECT_EQ(taken, 4u) << "the four calls that read a large reply are fetchConfig, postHeartbeat, "
+                          "postObservations and claimJobs";
+  EXPECT_EQ(client.find("static char body["), std::string::npos) << "a call kept a body of its own";
+
+  // The one request buffer that is filled *while* a reply is being read stays its own: the
+  // heartbeat's body is handed to call() and the reply comes back into g_replyBody beside it.
+  EXPECT_NE(client.find("static char requestJson[2048];"), std::string::npos)
+      << "the heartbeat's request must not share the reply buffer: it is still in flight when the "
+         "reply arrives";
+}
+
+// And the settings report writes its body into that same buffer (task p1.32-93): src/main.cpp
+// holds no 7 168-byte buffer of its own for it, the loop writes the report and posts it without a
+// call in between, and nothing keeps a pointer into a reply after the call that read it.
+TEST(OneReplyBuffer, TheSettingsReportIsWrittenIntoTheSameBufferAndNothingKeepsAPointerIntoIt) {
+  const std::string main = readFile(fs::path(PROJECT_DIR) / "src/main.cpp");
+  ASSERT_FALSE(main.empty());
+  EXPECT_EQ(main.find("char settingsBody["), std::string::npos)
+      << "src/main.cpp has a settings body of its own again: it is 7 168 bytes beside a buffer of "
+         "the same size that is never in use at the same time";
+  EXPECT_NE(main.find("agent.setSettingsProvider(&reported, &settingsAskKeys, mm::AgentClient::callScratch(),"),
+            std::string::npos);
+
+  // The cap is the larger of the two figures, taken from the table's own header rather than
+  // written twice.
+  const std::string reported = readFile(fs::path(PROJECT_DIR) / "src/settings/Reported.h");
+  EXPECT_NE(reported.find("constexpr size_t kCallScratchCap ="), std::string::npos);
+  EXPECT_LE(mm::settings::kSettingsBodyCap, mm::settings::kCallScratchCap);
+  EXPECT_LE(mm::settings::kHeartbeatReplyCap, mm::settings::kCallScratchCap);
+
+  // The loop writes the report into that buffer and posts it with nothing of the uplink in
+  // between: no call that reads a reply into the same bytes can be in flight while the report is.
+  const std::string loop = readFile(fs::path(PROJECT_DIR) / "lib/agent-core/src/AgentLoop.cpp");
+  ASSERT_FALSE(loop.empty());
+  for (const char* pair : {"writeSettingsReport(report, settingsBody_, settingsBodyLen_)",
+                           "postSettingsReport(settingsBody_, len, refused)"}) {
+    ASSERT_NE(loop.find(pair), std::string::npos) << pair;
+  }
+  const std::size_t written = loop.find("writeSettingsReport(report, settingsBody_, settingsBodyLen_)");
+  const std::size_t posted = loop.find("postSettingsReport(settingsBody_, len, refused)");
+  ASSERT_LT(written, posted);
+  const std::string between = loop.substr(written, posted - written);
+  for (const char* call : {"postHeartbeat(", "claimJobs(", "fetchConfig(", "postObservations("}) {
+    EXPECT_EQ(between.find(call), std::string::npos)
+        << call << " is made between the report being written and the report going out";
+  }
+
+  // And a heartbeat's reply is plain members, not pointers into the body it was parsed from: a
+  // report written after the call cannot pull a string out from under the loop.
+  const std::string replies = readFile(fs::path(PROJECT_DIR) / "lib/agent-core/include/agent/ConfigReply.h");
+  const std::size_t start = replies.find("struct HeartbeatReply {");
+  ASSERT_NE(start, std::string::npos);
+  const std::size_t end = replies.find("\n};", start);
+  ASSERT_NE(end, std::string::npos);
+  const std::string body = replies.substr(start, end - start);
+  EXPECT_EQ(body.find("const char*"), std::string::npos)
+      << "HeartbeatReply has a pointer member: a reply's strings would live in the shared buffer "
+         "after the call that read them";
+}
+
+// What makes the sharing safe, said where a grep can hold it: nothing of the uplink runs on a
+// task of its own. The broker slots have tasks (src/net/MqttClient.h) and do not touch this
+// client; the agent's calls are all made from the Arduino loop task, one after another.
+TEST(OneReplyBuffer, NothingOfTheUplinkRunsOnATaskOfItsOwn) {
+  for (const char* file : {"src/agent/AgentClient.cpp", "src/agent/KeepAlive.cpp",
+                           "lib/agent-core/src/AgentLoop.cpp", "lib/agent-core/src/JobRunner.cpp"}) {
+    const std::string text = readFile(fs::path(PROJECT_DIR) / file);
+    ASSERT_FALSE(text.empty()) << file;
+    EXPECT_EQ(text.find("xTaskCreate"), std::string::npos) << file;
+    EXPECT_EQ(text.find("std::thread"), std::string::npos) << file;
+  }
 }
 
 int main(int argc, char** argv) {
