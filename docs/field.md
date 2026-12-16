@@ -532,6 +532,45 @@ again after an `update fetch`, which is the deepest thing it does.
 The numbers Thomas reads off a board go into `tasks/phase-1.17/FOLLOWUPS.md`:
 they are the only measurement of what that task really uses.
 
+### The `boot` line, and a board that has too little heap
+
+Since task p1.32-92 `status` has a line under the `heap` line that says what
+the heap had at each of six marks of the board's **start** - free heap and the
+largest free block, in the order a board passes them:
+
+```
+heap      free 38172, min ever 10828, largest block 24564; after the tls call 59144
+boot      free/largest block: settings 310284/204788, mesh 198432/110592, wifi 142000/90000, uplink 120392/102388, slot 1 100924/86004, slot 2 81456/70000
+```
+
+`settings` is the settings store open with nothing else allocated, `mesh` the
+radio and MeshCore begun, `wifi` the link started, `uplink` the first TLS
+handshake to meshmaster.dk done, and `slot 1` and `slot 2` each broker slot's
+first connect. A mark not reached says `not yet`, and each is the **first**
+reading and no other, so a slot that drops and reconnects does not rewrite it
+([`console.md`](console.md#the-boot-line-of-status-and-where-the-memory-went)).
+
+**Why to read it.** On 16 December 2026 Risskov had 38 172 bytes of free heap
+half a minute after a power-on, where the same board had 120 392 on 2 November,
+and twice that day it lost broker slots - once to the heap gate, once to
+transport errors. Nothing leaked: the least the heap ever saw was the start's
+own. Half of the fall is the image's static RAM, which has grown from 189 452
+bytes at `v0.6.0` to 223 308 (and every build now holds that figure against
+`tools/ram-figures.json`); the rest is the start, and this line is the only
+place it is read.
+
+- **Read it a quarter of an hour after a start**, with both slots up, and send
+  the whole paste with `get mqtt.status`. `settings` less `wifi` is what the
+  link cost on *this* board, and `uplink` less `slot 1` less `slot 2` is what
+  each broker connection cost on it.
+- **A slot stuck at `waiting-for-heap`** is a board whose free heap never
+  reaches what `get mqtt.status`'s `memory` line asks for. The `boot` line says
+  whether the board ever had it: if `wifi` is already under that figure,
+  nothing a slot does will help and the answer is one broker instead of two
+  (`set mqtt2.preset none`) or a release with less in it.
+- **`nothing measured yet`** means no mark has been taken, which on a board
+  past `setup()` cannot happen; on a board it would be a bug worth reporting.
+
 ### The second application slot, and the one command that writes flash
 
 Since the release of task p1.15-57 the partition table has a second
