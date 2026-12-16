@@ -166,9 +166,11 @@ mm::update::Asked asked;
 // This board's settings, as its page on meshmaster.dk sees them (task p1.25-78). It is the loop's
 // `ISettingsProvider`: the heartbeat's `settings` member and its revision come from it, the ask in
 // the reply goes to it, and the report and the result are posted for it. The machine is portable
-// (src/settings/Reported.h) and its one seam is the store below; the two buffers are the RAM the
-// library allocates none of, and they are this file's because the library's rule is that the
-// caller owns them.
+// (src/settings/Reported.h) and its one seam is the store below; the buffers are the RAM the
+// library allocates none of, and the caller owns them, which is the library's rule. Since task
+// p1.32-93 there is one of this file's own - the ask store below - and the body a report is
+// written into is the uplink client's own call buffer, lent for the one pass that writes and
+// posts it.
 mm::settings::Reported reported;
 // Where an ask's keys are copied as a reply is read. A static, because the loop keeps the pointer
 // for as long as it runs. **Where a report or a result is written** is not a buffer of this file's

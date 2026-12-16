@@ -47,11 +47,12 @@ constexpr size_t kBodyCap = 2048;                  // the config and other answe
 // and always has (agent/AgentLoop.h; the loop is single-threaded and a call returns before the
 // next begins), which is why `g_jobReply` below has been shared by three calls since task
 // p1.5-15. This is the same decision over the large four, and it gives a V3 back 10 240 bytes.
-// The cap is the largest of the four, which is the heartbeat's reply and the claim's body alike.
+// The cap is the largest use there is, which is the settings report of the next paragraph.
 //
-// Each call takes it as `auto& body = g_replyBody;` - a reference, not a pointer, so `sizeof
-// body` is still the buffer's size and every `sizeof body` in this file still says 6 144. The
-// one request buffer that is filled *while* a reply is being read - `postHeartbeat`'s
+// Each call takes it **by reference** and not by pointer, so `sizeof body` is still the buffer's
+// size and every `sizeof body` in this file says `kReplyCap`; a pointer would have made each of
+// them four bytes and every call would read four bytes of a reply. The one request buffer that is
+// filled *while* a reply is being read - `postHeartbeat`'s
 // `requestJson` - is **not** in here and must never be: the body is handed to `call()` with the
 // request still in flight.
 //
@@ -677,9 +678,9 @@ bool AgentClient::claimJobs(ClaimedJob* jobs, int max, int& count, int transacti
 
   // Two jobs with a label, a path and an idempotency key is about a kilobyte, and a config.apply
   // whose plan holds the region loader's sequence (task 05: forty-odd lines of fifty bytes each
-  // as JSON) is three more; `kReplyCap`'s 6 144 is room for the claim the server may hand over
-  // and no more, and a longer one is cut and reported. (It was a 6 144-byte buffer of its own
-  // until task p1.32-93; the shared one is the same 6 144 bytes.)
+  // as JSON) is three more; the 6 144 bytes this had of its own until task p1.32-93 were room for
+  // the claim the server may hand over and no more, and a longer one is cut and reported. The
+  // shared buffer above is `kReplyCap`, 7 168, so it is never less.
   auto& body = g_replyBody;
   size_t bodyLen = 0;
   Call c;
