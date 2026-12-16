@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -662,24 +663,37 @@ TEST(MeshCoreTables, NothingOfThisFirmwareReadsAContactStore) {
     if (!fs::is_directory(d)) continue;
     for (const auto& item : fs::recursive_directory_iterator(d)) {
       if (!item.is_regular_file()) continue;
-      const std::string name = item.path().filename().string();
-      if (name.size() < 2) continue;
       const std::string ext = item.path().extension().string();
       if (ext != ".h" && ext != ".cpp") continue;
       scanned++;
-      const std::string text = readFile(item.path());
-      // The class that owns the tables, and the companion's own contact file. A comment that
-      // names either is a hit too: there is nothing to say about a contact store here but that
-      // there is none.
-      for (const char* word : {"BaseChatMesh", "ContactInfo", "ChannelDetails", "/contacts"}) {
-        if (text.find(word) != std::string::npos) {
-          hits.push_back(fs::relative(item.path(), root).generic_string() + ": " + word);
+      // Line by line, with the comment lines left out: several files of ours **cite**
+      // `BaseChatMesh` for the shape of a frame it builds, which is exactly the citation
+      // docs/upstream.md asks for and is not a use. What is looked for is code.
+      std::istringstream lines(readFile(item.path()));
+      std::string line;
+      while (std::getline(lines, line)) {
+        const std::size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        if (line.compare(first, 2, "//") == 0 || line.compare(first, 2, "/*") == 0 ||
+            line.compare(first, 1, "*") == 0) {
+          continue;
+        }
+        for (const char* word : {"BaseChatMesh", "ContactInfo", "ChannelDetails", "/contacts"}) {
+          if (line.find(word) != std::string::npos) {
+            hits.push_back(fs::relative(item.path(), root).generic_string() + ": " + line);
+          }
         }
       }
     }
   }
   EXPECT_GT(scanned, 20) << "is PROJECT_DIR " << PROJECT_DIR << " right?";
   EXPECT_TRUE(hits.empty()) << "a file of src/ or lib/ reaches for a contact store: " << (hits.empty() ? "-" : hits[0]);
+
+  // And the one mesh class this firmware derives from is the companion's, not the chat client's:
+  // no contact table, no channel table, and nothing to load a stored contact into.
+  const std::string mesh = readFile(root / "src/mesh/AgentMesh.h");
+  EXPECT_NE(mesh.find("class AgentMesh : public mesh::Mesh, public IMesh"), std::string::npos);
+  EXPECT_EQ(mesh.find("#include <helpers/BaseChatMesh.h>"), std::string::npos);
 
   // And the identity is read from the one place, which is the file the companion firmware keeps
   // it in - so a board flashed over that firmware is the node it was, whatever else is stored.
