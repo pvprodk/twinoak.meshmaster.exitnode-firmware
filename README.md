@@ -901,6 +901,20 @@ reading.
   before anything was written. The boot's last line and `status`' `stack` line
   say the least that was ever free, so the next one of these is read off a window
   rather than off a panic (`src/platform/LoopStack.h`, `test/test_loop_stack`).
+- **Every byte of static RAM is a byte the heap does not have, and a build that
+  grows says so.** `tools/check-ram.py` reads a board's linker map, sums the three
+  sections PlatformIO's own `RAM:` line sums, and holds the total against
+  `tools/ram-figures.json` archive by archive and symbol by symbol: more than
+  1 024 bytes over fails the build job, and the figure moves only by `--bless` in
+  the commit that earned it. It exists because nobody read the slope: a Heltec V3
+  went from 189 452 bytes of static RAM at `v0.6.0` to 223 308 at `0.7.13`, and
+  on 16 December a board in the field closed a broker slot for want of heap
+  (task p1.32-92). `0.7.14` gives a V3 **26 624 of those bytes back** and
+  **6 400 more of heap at start** - four reply buffers that share one, the job
+  result's data written in the body it is copied into, the settings report
+  written in that same reply buffer, an offline result buffer that is the largest
+  result and no more, and half of WiFi's static TX buffers - with no feature gone
+  and nothing changed on the air (task p1.32-93).
 - **A board's address on the network is the chip's, and its name is its own.**
   Nothing under `src/` or `lib/` sets a MAC: an interface's address is the one
   burnt into the chip's eFuse — the station's as it stands, and the Ethernet

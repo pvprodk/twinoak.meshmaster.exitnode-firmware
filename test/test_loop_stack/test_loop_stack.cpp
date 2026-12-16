@@ -169,6 +169,30 @@ TEST(TheLoopStackLine, TheBootPrintsItWhenSetupEnds) {
       << "logged as `stack: loop task: ...`, which is what docs/field.md tells Thomas to look for";
 }
 
+// **And the loop task keeps its 16 384 bytes** (task p1.32-93, deliverable 6). The pile that
+// gave a V3 back some thirty kilobytes was asked explicitly not to take them from here: this is
+// the task the console's command, the mesh, the agent's call, the TLS handshake, a release's
+// signature and the fetch of a 1.4 MB image all run on, nested, and 8 192 bytes is what 0.7.3
+// did not start in. A key that moved would be the cheapest kilobytes on the board and the ones
+// that restart it for ever, so it has a rail of its own.
+TEST(TheLoopStackLine, TheTaskKeepsItsSixteenKilobytes) {
+  const std::string sdkconfig = fileText("sdkconfig.defaults");
+  ASSERT_FALSE(sdkconfig.empty());
+  EXPECT_NE(sdkconfig.find("CONFIG_ARDUINO_LOOP_STACK_SIZE=16384"), std::string::npos)
+      << "the loop task's stack moved; 0.7.3 is what 8 192 did";
+
+  // And the reason is where a reader of the header will find it.
+  const std::string header = fileText("src/platform/LoopStack.h");
+  ASSERT_FALSE(header.empty());
+  EXPECT_NE(header.find("16 384"), std::string::npos);
+  EXPECT_NE(header.find("CONFIG_ARDUINO_LOOP_STACK_SIZE"), std::string::npos);
+
+  // tools/check-sdkconfig.py carries the key, because it differs from the Arduino core's own.
+  const std::string rail = fileText("tools/check-sdkconfig.py");
+  ASSERT_FALSE(rail.empty());
+  EXPECT_NE(rail.find("\"ARDUINO_LOOP_STACK_SIZE\": (\"8192\", \"16384\","), std::string::npos);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
