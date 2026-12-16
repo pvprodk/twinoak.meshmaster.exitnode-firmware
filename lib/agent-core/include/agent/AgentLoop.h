@@ -52,6 +52,14 @@
 // library knows nothing of brokers, topics or keys, and a consumer that gives none sends the
 // heartbeat it sent before, byte for byte.
 //
+// **Two more counters, since task p1.32-94.** The heartbeat's `errors` object carries six
+// counters this library keeps itself. A consumer may add its own through `IExtraCounters`
+// (below), and **this library knows neither the name nor the meaning of one of them**: it
+// writes the name it is given beside the six and prints it under the same heading of the
+// console's `errors`. A consumer that gives none sends the heartbeat it sent before, byte for
+// byte. On this firmware they are the observer's two - `observerGaveWay` and `observerErrors` -
+// and src/observer/Observer.h is where they are filled.
+//
 // **The update, since task p1.15-61.** One more optional member of the heartbeat and one more
 // call: a consumer that can be updated from the server gives the loop an `IUpdateProvider`, the
 // loop writes the member the provider fills, hands it the `update` of a reply that carried one,
@@ -359,6 +367,35 @@ class IHeartbeatObserver {
   ~IHeartbeatObserver() {}
 };
 
+// A counter the consumer keeps and this library does not (task p1.32-94). The name is the wire
+// name - what `errors` carries, what meshmaster.dk's `agent_counters` table keeps a row of and
+// what the exit node's page shows in its *Counters* list, which is read off the object and not
+// off any list of names the server holds. Nothing here is validated and nothing is copied.
+struct ExtraCounter {
+  const char* name = nullptr;  // nullptr or "" is skipped, so a provider may answer a short list
+  long long value = 0;
+  const char* note = nullptr;  // one phrase for the console's `errors`; nullptr prints none
+};
+
+// How many a consumer may give. Four, because this firmware gives two and the heartbeat's
+// `errors` object is bounded by the server at 4 000 characters of JSON, which is thousands.
+constexpr int kExtraCounterCap = 4;
+
+// Where they come from, for a consumer that has any (ExtraCounter above). Optional and additive:
+// a consumer that gives none sends the six and nothing else, byte for byte what it sent before
+// (test/test_envelopes).
+class IExtraCounters {
+ public:
+  // Fill up to `cap` entries and answer how many were filled. Every `name` and `note` must be a
+  // string that outlives the heartbeat about to be posted - the loop copies nothing, as it
+  // copies nothing of HeartbeatIdentity. Asked at every heartbeat, and by the console's
+  // `errors` whenever a person types it.
+  virtual int fillCounters(ExtraCounter* out, int cap) = 0;
+
+ protected:
+  ~IExtraCounters() {}
+};
+
 // Where the heartbeat's `update` member comes from, where the ask in a reply goes, and whose
 // result is posted (task p1.15-61; meshmaster.dk's task p4.42-244). **This library does not know
 // what an update is** - not a slot, not a release, not a signature, not a trial - and it is not
@@ -484,6 +521,11 @@ class AgentLoop {
   // Optional and additive: nullptr - the default - is a consumer that is not an observer, and
   // its heartbeat does not change by a byte. May be set and unset at any time.
   void setHeartbeatObserver(IHeartbeatObserver* observer) { observerProvider_ = observer; }
+
+  // The counters a consumer keeps that this library does not (IExtraCounters above; task
+  // p1.32-94). Optional and additive: nullptr - the default - is a consumer that keeps none, and
+  // its heartbeat does not change by a byte. May be set and unset at any time.
+  void setExtraCounters(IExtraCounters* counters) { extraCounters_ = counters; }
 
   // The update in the heartbeat, the ask in its reply, and the result's post, for a consumer that
   // can be updated from the server (IUpdateProvider above). Optional and additive: nullptr - the
@@ -741,6 +783,7 @@ class AgentLoop {
   JobRunner* jobs_ = nullptr;
   const HeartbeatIdentity* identity_ = nullptr;
   IHeartbeatObserver* observerProvider_ = nullptr;  // nullptr: no `observer` member is written
+  IExtraCounters* extraCounters_ = nullptr;         // nullptr: the six counters and no more
   IUpdateProvider* updateProvider_ = nullptr;       // nullptr: no `update` member, no ask, no post
   // Where the provider's answer lives for the length of one heartbeat. A member and not a local
   // of buildHeartbeat(), because the Heartbeat it fills points at it and that struct outlives

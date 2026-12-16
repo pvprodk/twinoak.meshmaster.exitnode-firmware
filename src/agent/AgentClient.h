@@ -168,6 +168,10 @@ class AgentClient : public IUplink, private uplink::Transport {
   // handshakes against calls, and what the last call cost (task p1.8-30).
   void describeUplink(char* out, size_t cap) const;
   const uplink::KeepAlive& line() const { return line_; }
+  // Whose turn a call waits for before it makes a handshake (task p1.32-94,
+  // src/platform/Handshakes.h): handed straight to the policy, which is where a handshake is
+  // decided. nullptr - the default - waits for nothing, which is every board with PSRAM.
+  void takeTurnsWith(platform::HandshakeTurn* turn) { line_.takeTurnsWith(turn); }
   const HeapCost& lastCost() const { return cost_; }
 
   // Calls that got no reply for want of memory: mbedtls said an allocation failed, or the

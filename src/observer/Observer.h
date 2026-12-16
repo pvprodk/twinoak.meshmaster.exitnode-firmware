@@ -15,6 +15,11 @@
 // MeshMaster shows that and configures none of it (meshmaster.dk D-46); the library it goes
 // through does not know what an observer is.
 //
+// Since task p1.32-94 it is also the agent loop's `IExtraCounters`: the two counters the
+// heartbeat carries beside the library's own six - `observerGaveWay`, how often a slot closed so
+// the uplink could have the heap, and `observerErrors`, how often a slot's connection failed or
+// was lost - summed over every slot and counted since boot. The library knows neither name.
+//
 // Since task p1.24-76 it is also the connections' `AdvertSource`: with `lat` and `lon` both set
 // it builds **the node's own advert** - a companion advert with the position and the name the
 // brokers already see it under - signs it with the same identity the token is signed with, and
@@ -74,7 +79,11 @@ class IdentitySigner : public observer::Signer {
   const mesh::LocalIdentity* id_ = nullptr;
 };
 
-class Observer : public RxTap, public observer::StatusSource, public observer::AdvertSource, public IHeartbeatObserver {
+class Observer : public RxTap,
+                 public observer::StatusSource,
+                 public observer::AdvertSource,
+                 public IHeartbeatObserver,
+                 public IExtraCounters {
  public:
   // `publicKeyHex` is the identity as hex (any case: stored uppercase, which is what {device},
   // origin_id and the token want); `model` is the board's name for the status message;
@@ -134,6 +143,12 @@ class Observer : public RxTap, public observer::StatusSource, public observer::A
   // heartbeat is written before the call returns.
   bool describeObserver(HeartbeatObserver& out) override;
 
+  // IExtraCounters (task p1.32-94): the observer's two counters for the heartbeat's `errors` and
+  // for the console's own `errors`, by the names meshmaster.dk shows them under. Always both,
+  // whether the observer is on or off: they count since boot, and a board that lost its slots
+  // and turned the observer off must not lose the figure that says it happened.
+  int fillCounters(ExtraCounter* out, int cap) override;
+
   // The last packet message made ("" until one was).
   const char* lastPacketMessage() const { return packet_; }
   size_t lastPacketLength() const { return packetLen_; }
@@ -144,6 +159,9 @@ class Observer : public RxTap, public observer::StatusSource, public observer::A
   void describeSlot(int slot, char* out, size_t cap) const { link_.describe(slot, out, cap); }
   // The memory line of `mqtt.status`: the gate's rule with this board's figures (Connections::describeGate).
   void describeGate(char* out, size_t cap) const { link_.describeGate(out, cap); }
+  // The `handshake` line of `mqtt.status` for one slot (task p1.32-94,
+  // Connections::describeHandshake): what its last handshake cost the internal heap.
+  void describeHandshake(int slot, char* out, size_t cap) const { link_.describeHandshake(slot, out, cap); }
   // The `nbr:` line of `mqtt.status` (NeighbourSweep::describe).
   void describeNeighbours(char* out, size_t cap) const { sweep_.describe(out, cap); }
   // The `advert` line of `mqtt.status` (task p1.24-76): the position being published, the name

@@ -42,19 +42,22 @@ of it is written down.
 
 ## The lines to type
 
-**Both brokers fit on both boards.** Measured on 2 November with task p1.9-36's
+**Both brokers fit on all three boards.** Measured on 2 November with task p1.9-36's
 lighter TLS, on a Heltec V3: the board has 120 392 bytes free with no broker, one
 broker connection costs 19 468 of them, and the MeshMaster uplink's call dips
 6 404 over the connection it keeps or 26 404 for the rare handshake — so two
 brokers and a handshake together leave about 55 000 free. On `v0.5.0` a slot cost
 63 564 and a second one never got memory to connect (it stayed
-*waiting-for-heap*). Since task p1.9-37 **both boards open two slots**
-(`src/observer/Board.h`), so every line of the guide below takes on a V3 as it
-does on a V4, and `get mqtt.status` shows two slots. The gate is still what
-decides, board by board and minute by minute: a slot the heap cannot take waits
-instead of connecting, and a MeshMaster call that comes near the floor closes the
-highest slot for ten minutes
-([*What it costs*](#what-it-costs-and-the-order-of-priority)).
+*waiting-for-heap*). Since task p1.9-37 **all three boards open two slots**
+(`src/observer/Board.h`: the Heltec V3, the Heltec V4 and the ThinkNode M7), so
+every line of the guide below takes on a V3 as it does on a V4 or an M7, and
+`get mqtt.status` shows two slots. The gate is still what decides, board by
+board and minute by minute: a slot the heap cannot take waits instead of
+connecting, a slot whose own handshake the heap cannot take waits too, and a
+MeshMaster call that comes near the floor closes the highest slot for ten
+minutes ([*What it costs*](#what-it-costs-and-the-order-of-priority)). **A board
+that holds one of the two runs one and says so**, which is not an error: `status`
+reads *1 of 2 slot(s) connected, 1 waiting for heap (not an error)*.
 
 The Danish observer guide, as the console of this firmware takes it. `set` takes
 effect at once — no `reboot` is needed for any line here, though the guide's
@@ -346,9 +349,15 @@ PEM:
 
 **The radio first, the MeshMaster uplink second, the observer last.** The
 figures are this firmware's own, measured on the bench, not the observer
-firmware's (`src/observer/Board.h`, where each one says where it comes from):
+firmware's (`src/observer/Board.h`, where each one says where it comes from).
+The **ThinkNode M7** shares the second column to the byte: `Board.h` gives it the
+Heltec V4's figures for the same reason the V4 has the V3's - nobody who wrote
+them has an M7, so each is the conservative one - and its PSRAM is the octal
+module `sdkconfig.thinknode_m7.defaults` configures, so the large TLS buffers go
+there as they do on a V4. The one thing it does not share is the display panel,
+which it has none of (task p1.28-81).
 
-| | Heltec V3 | Heltec V4 |
+| | Heltec V3 | Heltec V4 and ThinkNode M7 |
 |---|---|---|
 | internal heap free, idle, no slot | 120 392 (measured 2 Nov 2026 on FD9B **on the build that became `v0.6.0`**, ten minutes after boot; 136 580 on `v0.4.0`). **Out of date: see the row below** | not measured; the same core, so about the same less what PSRAM's own bookkeeping takes |
 | one slot costs | **19 468** internal (measured 2 Nov 2026 **on `v0.6.0`**: 120 392 → 100 924 with MeshView up, where `v0.5.0` cost 63 564) | **19 468** internal — the V3's figure unreduced, because since 36 a connection holds no mbedtls allocation over the 4 KB threshold between records — and up to **40 960** PSRAM while a record is in flight (not measured on a V4) |
@@ -376,7 +385,32 @@ So:
   slot waits (`waiting-for-heap`) and looks again every five seconds;
   `get mqtt.status`'s `memory` line prints the whole sum and which dip is in
   force.
-- Two slots never open at once: the second waits for the first's handshake.
+- **And only while the heap holds the handshake a slot of this board has actually
+  been measured making** (task p1.32-94). The sum above is what a slot costs *at
+  rest*; its own handshake takes far more than that while it lasts, and that is
+  the moment Risskov ran out of memory in on 16 December - a Heltec V3 whose
+  start had taken the heap to 10 828 bytes with nothing else running, which lost
+  one slot to the gate and an hour later both to transport errors. So as soon as
+  a slot of this board has made a
+  handshake, the board measures what it cost (free heap before, the least during,
+  and when - `get mqtt.status`'s `handshake` lines) and the gate asks for **free
+  heap less that, at or above the floor** as well. Until one has been measured on
+  this boot the gate is the sum above and nothing else. A slot the second
+  condition refuses reads
+  `heap 42000 free, the last handshake took 26404, floor 16384` and looks again
+  every five seconds, as it always has.
+- **One handshake at a time, the uplink's included, on a board without PSRAM**
+  (task p1.32-94). Two slots never open at once - the second waits for the
+  first's handshake - and since this task the **MeshMaster uplink takes the same
+  turn**: a slot does not begin to connect while a call of the uplink is in
+  flight, and a call that has to open a connection waits for a slot's handshake
+  to end, **fifteen seconds at most**, and then goes anyway. The uplink is never
+  the one to lose, so the wait is bounded and the call is always made. A call
+  that reuses the kept connection makes no handshake and waits for nothing. On a
+  board **with** PSRAM none of this applies - the large mbedtls allocations go
+  there, so two handshakes never meet in the internal heap - and nothing on a V4
+  or an M7 waits for anything it did not wait for before. `get mqtt.status`'s
+  `turns` line says which board it is and how often a call has had to wait.
 - **A fetch of a release closes every slot, and nothing opens while it runs.**
   Before the first request of a fetch leaves — whether meshmaster.dk's *Update*
   started it or `update fetch` at the console — every slot that is up or opening
@@ -399,7 +433,13 @@ So:
   ten minutes**, exactly as a call that **failed for want of memory** does
   (mbedtls said an allocation failed, or the largest free block after the failure
   could not hold a TLS buffer). `get mqtt.status` counts both as `gave way N
-  time(s)`, and the slot's `last error` says which it was and the figures. A
+  time(s)`, and the slot's `last error` says which it was and the figures. Since
+  task p1.32-94 **a connect that fails says what the heap was** too - the free
+  heap and the largest free block at the failure, after the reason it already had
+  (`transport error (esp 0x0, tls -0x0000); heap 39896 free, largest block
+  24564`) - because a transport error reads the same whether the board had 40 000
+  bytes free or 11 000. A sign-in the *broker* refused carries no figures: that
+  is the broker's answer and the board's memory had nothing to do with it. A
   handshake call on a V3 with a slot up is the case that trips it: the kept
   connection makes those rare (the server closes an idle one after about two
   minutes, and the walk saw one handshake in fifty-five calls), and the walk of
@@ -408,16 +448,23 @@ So:
   came near it. Two slots take the same arithmetic 19 468 lower, to about 50 000,
   which is why both are allowed.
 - **A board has the slots its memory allows**, and since task p1.9-37 that is
-  **two on both boards**: every line of the Danish guide takes on a V3, and
+  **two on all three boards**: every line of the Danish guide takes on a V3, and
   `set mqtt2.preset meshmapper` is no longer refused anywhere. The mechanism is
   still there for a board that fits one - such a board answers
   `error: mqtt2.preset: this board has memory for one broker only` and shows a
-  stored slot 2 off with the same words - but neither board this repository builds
-  is one. Task p1.9-36 is why: the ESP-IDF is built from source with mbedtls's
-  buffers allocated per record rather than per connection (README, *Building
-  it*), which took a slot from 63 564 bytes to 19 468 and the uplink's handshake
-  from 81 116 to 26 404. The figures above are the walk of 2 November that
-  measured it.
+  stored slot 2 off with the same words - but none of the three boards this
+  repository builds is one. Task p1.9-36 is why: the ESP-IDF is built from source
+  with mbedtls's buffers allocated per record rather than per connection (README,
+  *Building it*), which took a slot from 63 564 bytes to 19 468 and the uplink's
+  handshake from 81 116 to 26 404. The figures above are the walk of 2 November
+  that measured it.
+- **Two slots allowed is not two slots open.** A profile says how many the gate
+  *may* open; the heap says how many it does. A board with room for one runs one
+  and keeps looking for the other every five seconds - `status` reads *1 of 2
+  slot(s) connected, 1 waiting for heap (not an error)* and the heartbeat carries
+  the waiting slot's state and its reason, so the exit node's Observer card shows
+  the same thing. **No rule picks which broker**: the slots are tried in order, so
+  the lower one is simply the one that opened first.
 - The client runs on its own task: a publish is an enqueue, and the mesh loop and
   the agent loop never wait on a broker. Its sizes are set with their arithmetic
   in `src/net/MqttClient.cpp`: a 512-byte receive buffer (nothing is subscribed),
@@ -453,6 +500,9 @@ slot 2 meshmapper (wss://mqtt.meshmapper.net:443/mqtt): connected since 12:03:26
 memory    heltec_v4 opens 2 slot(s) while free heap >= 45528 (one slot 19468 + the uplink's dip 5580 measured + floor 16384 + margin 4096) and the largest block >= 4096 (now 121304 and 65524); and psram >= 40960 with a 17408 block (now 1894320 and 1835008): the TLS buffers, its last call's lowest 115724; a call under the floor closes the highest slot for 10 min
 nbr: next in 22h 41m, last ok 1h 18m ago, 7 neighbours, 5 responded
 uplink    0 memory failure(s) so far, 41 call(s); the last 121304 free before, lowest 115724 during, 121180 after
+handshake slot 1: 121304 free before, 95340 the least during (25964 taken), 1724 s ago
+handshake slot 2: 101836 free before, 76120 the least during (25716 taken), 1718 s ago
+turns     not on this board: its TLS buffers are in psram, so two handshakes do not meet
 tls       buffers of 4096 bytes and over in psram: 9 allocation(s) routed there, 0 fell back to internal heap
 stack     loop task: 16384 bytes, the least ever free 11240
 stack     slot 1 task: 6144 bytes, the least ever free 2328
@@ -461,11 +511,33 @@ stack     slot 2 task: 6144 bytes, the least ever free 2312
 
 That is a V4. A V3 prints the same two slots — `heltec_v3 opens 2 slot(s) while
 free heap >= 45528 (one slot 19468 + the uplink's dip 5580 measured + floor 16384
-+ margin 4096) and the largest block >= 17408 (now …)` — with no `psram` figures
-and `tls buffers in internal heap (this board has no psram)` in place of the `tls`
-line above. A board whose profile opened one slot would show the second as
-`slot 2 meshmapper: off (this board has memory for one broker only)`; neither
-board this repository builds is such a board (task p1.9-37).
++ margin 4096) and the largest block >= 17408 (now …); a measured slot handshake
+took 25964, so free heap >= 42348 too` — with no `psram` figures,
+`tls buffers in internal heap (this board has no psram)` in place of the `tls`
+line above, and a `turns` line that reads
+`one at a time: nobody is in a handshake; 2 call(s) waited, the longest 1240 ms,
+0 went anyway, 0 slot(s) held back`. A ThinkNode M7 reads as the V4 does, under
+its own name. A board whose profile opened one slot would show the second as
+`slot 2 meshmapper: off (this board has memory for one broker only)`; none of the
+three boards this repository builds is such a board (task p1.9-37).
+
+**And a V3 that holds one slot of the two** — the thing task p1.32-94 exists for —
+reads like this, with nothing in it counted as an error:
+
+```
+> get mqtt.status
+observer  slot 1 meshview connected, slot 2 meshmapper waiting-for-heap; iata AAR, origin "MeshMaster-7F3A"; 412 packet message(s) made, 0 did not fit; 1 of 2 slot(s) connected, 1 waiting for heap (not an error) (get mqtt.status)
+slot 1 meshview (wss://mqtt.meshview.dk:443/mqtt): connected since 12:03:20, root ISRG Root X1/X2; 413 published, 0 dropped, 0 queued; 1 connects, 0 refusal(s), 0 error(s), 0 renewal(s), gave way 0 time(s); last error: none
+slot 2 meshmapper (wss://mqtt.meshmapper.net:443/mqtt): waiting for heap since 12:03:26, next look in 3 s; 0 published, 0 dropped, 0 queued; 0 connects, 0 refusal(s), 0 error(s), 0 renewal(s), gave way 0 time(s); last error: heap 42000 free, the last handshake took 26404, floor 16384
+memory    heltec_v3 opens 2 slot(s) while free heap >= 42948 (one slot 19468 + the uplink's dip 3000 measured + floor 16384 + margin 4096) and the largest block >= 17408 (now 42000 and 24564); a measured slot handshake took 26404, so free heap >= 42788 too; a call under the floor closes the highest slot for 10 min
+```
+
+Slot 2 has `0 connects, 0 refusal(s), 0 error(s)` and `gave way 0 time(s)`:
+nothing failed and nothing was lost — it never opened, because the board said
+there was no room for the moment of opening it. It looks again every five
+seconds, for ever, and opens the moment the heap allows. **Which slot runs is not
+a decision**: the slots are tried in order, so slot 1 is the one that happened to
+open first.
 
 **Read line by line**, because every number in it answers a question the bench
 asks:
@@ -478,10 +550,12 @@ asks:
 | `root ISRG Root X1/X2` | which CA store verified this connection — the two roots this firmware carries, or `the core's bundle` for a custom broker whose chain ends elsewhere. Never *unverified*: there is no such state |
 | `N published, N dropped, N queued` | **published** is what the broker took, packets and status alike; **dropped** is packet messages this slot threw away — its 2 KB queue was full, or it was not connected; **queued** is what is waiting in that queue right now. `dropped` climbing while `published` does not is a slot that is down, not a slot that is slow |
 | `N connects, N refusal(s), N error(s), N renewal(s), gave way N time(s)` | sessions the broker accepted; CONNECTs it refused; transport failures and lost connections; tokens made again before they expired (about one a day per slot); and how often this slot closed so the MeshMaster uplink could have the heap — after a call of the uplink's that failed for want of memory, or one that went through but dipped under the floor. **`gave way` climbing on a healthy board is the board being too small for the slot and a handshake at once**: the slot's `last error` says which call did it and the figures, and `src/observer/Board.h` and `Connection.h` (the floor) are where the constants are |
-| `last error: <phrase>` | the last refusal or failure, one phrase and its numbers (`bad username or password (CONNACK 4)`, `tls handshake failed (tls -0x7780, errno 104)`), or `none`. This is the line to copy verbatim into a bench note; it is also the one the heartbeat carries, so MeshMaster's card shows the same words |
+| `last error: <phrase>` | the last refusal or failure, one phrase and its numbers (`bad username or password (CONNACK 4)`, `tls handshake failed (tls -0x7780, errno 104); heap 39896 free, largest block 24564`), or `none`. Since task p1.32-94 a failure that is **not** a refusal carries the free heap and the largest free block at the moment it failed, after the reason; a slot `waiting-for-heap` carries the three figures the gate refused it on. This is the line to copy verbatim into a bench note; it is also the one the heartbeat carries, so MeshMaster's card shows the same words |
 | `memory  …` | the board, how many slots it opens, and the sum a slot opens above — one slot, the uplink's dip (`measured` from this board's last call, or `assumed` from the table above until it has made one), the floor, the margin — then the block the largest allocation needs, the heap as it is **now** (free, and the largest block), on a V4 the same for PSRAM, the last call's lowest free heap, and the rule that closes a slot. If `now` is under the sum, a slot is waiting and its line says so |
 | `nbr: …` | the neighbour report ([*Neighbours*](#neighbours)): when the next cycle runs (`next in 22h 41m`; `running (discovery, 42 s left)` or `running (query 3 of 7)` while one does; `due, waiting for a slot` when it is time but no broker is connected; `off (mqtt.neighbors off)`), how the last report went and how long ago (`ok`, `skipped (heap)`, `failed` — no slot took it — `no slot`, or `none yet`), how many repeaters are in the table now and how many of the last cycle's answered. `discover.scopes` prints the table itself |
 | `uplink  …` | how often the uplink's call has failed for want of memory, how many calls it has made, and what the last one cost (`status`'s `uplink` line has the same, with the kept connection) |
+| `handshake slot N: …` | **what that slot's last handshake cost the internal heap** (task p1.32-94): the free heap before it, the least seen while it ran, what the two make - *N taken* - and how long ago. It is the figure the `memory` line's second condition is made of, and until a slot has made one on this boot it reads `none measured yet` and the gate asks for the sum alone. A *taken* figure climbing over the boots is a board whose handshake is getting more expensive, and the figure to put in a bench note |
+| `turns  …` | **who may make the next handshake** (task p1.32-94). On a board without PSRAM: whether anybody is in one now, how many calls of the uplink have had to wait for a slot, the longest such wait, how many waited the whole fifteen seconds and went anyway, and how many times a slot was told to wait for a call. `0 went anyway` is a board where every handshake ended well inside the bound. On a board with PSRAM it says so and counts nothing: the large TLS buffers are in PSRAM there, so two handshakes never meet |
 | `tls  …` | where the TLS buffers are: PSRAM on a V4 (with how many allocations went there and how many had to fall back to internal heap - a V4 with fallbacks is a V4 whose PSRAM is full, which should not happen), the internal heap on a V3 |
 | `stack  …` | the **loop task** first — the same line the boot and `status` print, there for scale — and then each slot's task stack and the least of it that was ever free since the slot opened, read on the task itself; the bench's figure for whether the stack could be smaller ([`console.md`](console.md#the-stack-lines-and-the-command-each-one-is-in)) |
 

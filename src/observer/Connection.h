@@ -19,9 +19,16 @@
 //                       (the observer firmware's jwtClockAvailable, MQTTConnectionPolicy.h:221).
 //   waiting-for-heap    the heap could not take this slot and the uplink's next call on top of
 //                       it (gateNeed, below: the board's figures, what the uplink's last call
-//                       dipped, the floor and the margin); or the uplink's call just failed for
-//                       want of memory, or dipped under the floor, and this slot gave way for
-//                       ten minutes. Re-checked every kHeapRecheckMs.
+//                       dipped, the floor and the margin); or - since task p1.32-94 - it could
+//                       not take the handshake a slot of this board has actually been measured
+//                       making, which is the larger figure and the one that caught Risskov out;
+//                       or a call of the uplink is in flight, or the other slot is in its
+//                       handshake, and this one waits its turn (src/platform/Handshakes.h); or
+//                       the uplink's call just failed for want of memory, or dipped under the
+//                       floor, and this slot gave way for ten minutes. Re-checked every
+//                       kHeapRecheckMs. **It is not an error**: a board with room for one slot
+//                       runs one, says *1 of 2, waiting for heap* in `status` and in the
+//                       heartbeat, and looks again every five seconds for ever.
 //   standing-down       a release is being fetched (task p1.19-68). Nothing is tried at all
 //                       until the fetch has ended, and this is **not** *gave way*: nothing went
 //                       wrong, and an exit node stops all its observers before it tries to
@@ -34,7 +41,10 @@
 //                       each time to ten minutes, jittered (agent/Backoff.h), with the reason.
 //
 // Two connections share one board, so a second slot does not open while the first is still in
-// its handshake (two handshakes at once is twice the peak), and the highest slot is the one
+// its handshake (two handshakes at once is twice the peak) - and since task p1.32-94 **the
+// uplink takes that same turn** on a board without PSRAM: a slot does not begin to connect while
+// a call of the uplink is in flight, and a call that has to make a handshake waits up to fifteen
+// seconds for a slot's to end and then goes (src/platform/Handshakes.h). The highest slot is the one
 // that gives way when the uplink's call fails for want of memory, or - since task p1.8-31 -
 // when a call that went through dipped the heap under kHeapFloorBytes: the radio first, then
 // the MeshMaster uplink, then the observer (tasks/phase-1.7/27, tasks/phase-1.8/31). How many
@@ -72,6 +82,7 @@
 #include "Dialect.h"
 #include "Token.h"
 #include "Topics.h"
+#include "platform/Handshakes.h"
 
 namespace mm {
 namespace observer {
@@ -90,6 +101,20 @@ struct ClientConfig {
   const char* willPayload = nullptr;
   size_t willLen = 0;
   bool willRetain = false;
+};
+
+// What a slot's handshake cost the internal heap (task p1.32-94), as the uplink's call has been
+// measured since task p1.8-30. The client is the one thing that knows: a handshake begins inside
+// its open() and ends on its own task, and the loop task only hears about it a pass later. A
+// client that measures nothing answers `any` false for ever, which is every host fake and is why
+// `Client::lastHandshake` below is not pure.
+struct HandshakeCost {
+  bool any = false;         // false: no handshake has been measured on this boot
+  uint32_t freeBefore = 0;  // free internal heap when open() was called
+  uint32_t lowest = 0;      // the least free internal heap seen while the handshake ran
+  uint32_t atMillis = 0;    // when it ended, by the board's monotonic clock
+  // What it took: the dip, as the uplink's call's is read (Connection.cpp, onUplinkCall).
+  uint32_t took() const { return freeBefore > lowest ? freeBefore - lowest : 0; }
 };
 
 // What a client reports back, one at a time, from takeEvent().
@@ -124,6 +149,14 @@ class Client {
   virtual ClientEvent takeEvent(ErrorKind& kind, char* reason, size_t cap) = 0;
   // Bytes waiting in the client's own outbox, for the bound on handing it more.
   virtual size_t outboxBytes() = 0;
+  // What this client's last handshake cost the internal heap (HandshakeCost above; task
+  // p1.32-94), for the gate and for `get mqtt.status`. **Not pure**: the default is *nothing
+  // measured*, which is every client that cannot measure - and the gate then decides exactly as
+  // it did before this existed.
+  virtual bool lastHandshake(HandshakeCost& out) {
+    (void)out;
+    return false;
+  }
 
  protected:
   ~Client() {}
@@ -141,6 +174,9 @@ struct Environment {
   uint32_t (*random)() = nullptr;        // for the backoff's jitter
   const char* caPem = nullptr;           // the carried roots, src/agent/TlsRoots.h's kCarriedRootsPem
   const BoardProfile* board = nullptr;   // nullptr = boardProfile(), the one this image is built for
+  // Who takes the next TLS handshake (task p1.32-94, src/platform/Handshakes.h). nullptr - the
+  // default - is a board that takes no turns, and then a slot opens exactly when it did before.
+  platform::HandshakeTurn* handshakes = nullptr;
 };
 
 // The status message, made by whoever knows the board (Observer.h on the board, the test's
@@ -186,6 +222,19 @@ using ReportLine = void (*)(void* ctx, LogLevel level, const char* line);
 // call has been measured on this boot, the board's conservative constant; and the largest free
 // block holds one TLS content buffer (on a V4 the buffers are PSRAM's: that heap is checked
 // instead, and the internal block only has to hold the handshake's largest internal allocation).
+// **And what a handshake really takes** (task p1.32-94). The sum above asks for what a slot
+// costs *at rest*, and a slot's own handshake takes far more than that while it lasts: on
+// 16 December Risskov opened at 46 176 by that sum with 38 172 bytes free and took its heap to
+// 10 828, under the floor the gate exists to keep. So as soon as a handshake of a slot of this
+// board has been **measured** (HandshakeCost, through Client::lastHandshake), the gate asks for
+// that too:
+//
+//   free internal heap - what the last handshake took >= kHeapFloorBytes
+//
+// Until one has been measured on this boot the gate is the sum above and nothing else, which is
+// the gate of task p1.8-31 exactly. A slot the second condition refuses waits with the three
+// figures in its reason and looks again every kHeapRecheckMs, as it always has.
+//
 // After a slot is open the gate keeps watching: every uplink call's lowest free heap is read,
 // and one under kHeapFloorBytes closes the highest slot for kHeapYieldMs, counted as *gave way*.
 //
@@ -253,6 +302,13 @@ constexpr uint16_t kKeepaliveS = 75;
 constexpr size_t kQueueBytes = 2048;     // per slot, between the radio and the client
 constexpr size_t kOutboxBytes = 4096;    // the client's own outbox, before another message is handed over
 constexpr size_t kReasonCap = 96;     // one phrase and its numbers: a heap figure line is the longest
+// A slot's `last error`, which is the one string of this file that leaves the board: the
+// heartbeat carries it and meshmaster.dk shows it on the exit node's card. **120 bytes is the
+// server's own bound** (AgentObserverRules.LastError), so it is this buffer's too, and since
+// task p1.32-94 a failed connect writes the heap at the failure after the reason it had - which
+// fits every reason but the chain refusal, the one reason that is not about memory at all, and
+// which is then left whole rather than losing its tail (Connection.cpp, appendHeap).
+constexpr size_t kLastErrorCap = 120;
 
 // ---- the slots -------------------------------------------------------------------------------
 
@@ -291,6 +347,7 @@ struct SlotView {
   const char* root = "";          // "ISRG Root X1/X2" or "the core's bundle"
   const char* lastError = "";     // the last refusal or failure, one phrase, "" when none
   size_t queued = 0;              // bytes waiting in this file's queue
+  HandshakeCost handshake;        // what this slot's last handshake cost (task p1.32-94)
   SlotStats stats;
 };
 
@@ -381,6 +438,17 @@ class Connections {
   int configuredSlots() const;
   int connectedSlots() const;
   uint32_t connectFailures() const;  // refusals and errors over both slots, for the status message
+  // The heartbeat's two counters since task p1.32-94, over every slot and since boot: how often
+  // a slot closed for the heap (`observerGaveWay`) and how often a slot's connection failed or
+  // was lost (`observerErrors`). They go out through a seam of the library, which knows neither
+  // (agent/AgentLoop.h, IExtraCounters; src/observer/Observer.h fills them).
+  uint32_t heapYields() const;
+  uint32_t transportErrors() const;
+  // What the last handshake of any slot cost the internal heap on this boot, and slot `slot`'s
+  // own (HandshakeCost above). `any` false is *nothing measured yet*, and the gate is then
+  // exactly the gate of task p1.8-31.
+  HandshakeCost lastHandshake() const;
+  HandshakeCost slotHandshake(int slot) const;
 
   // The board's profile (Board.h): how many slots it opens and the gate's figures.
   const BoardProfile& board() const;
@@ -397,6 +465,9 @@ class Connections {
   void describe(int slot, char* out, size_t cap) const;
   // The memory line of `mqtt.status`: the rule with the board's figures and the heap as it is now.
   void describeGate(char* out, size_t cap) const;
+  // The `handshake` line of `mqtt.status` for slot `slot` (task p1.32-94): what its last
+  // handshake cost the internal heap and how long ago, or that none has been measured.
+  void describeHandshake(int slot, char* out, size_t cap) const;
 
  private:
   struct Slot {
@@ -421,7 +492,8 @@ class Connections {
     uint32_t advertDueAt = 0;      // when the node's own advert is next due on this slot
     bool advertPending = false;    // one is due now: a connect, or a change to the position
     bool useBundle = false;        // the chain did not end at a carried root: the core's bundle
-    char lastError[kReasonCap] = {0};
+    char lastError[kLastErrorCap] = {0};
+    HandshakeCost handshake;       // what this slot's last handshake cost (task p1.32-94)
     // The queue: [len lo][len hi][json]... from the front, the oldest first; a pop moves the
     // rest down (two kilobytes at most), so the message at the front is always contiguous and is
     // handed to the client straight from here.
@@ -433,6 +505,9 @@ class Connections {
   void enter(Slot& s, SlotState state);
   void tryToOpen(int i);
   bool heapAllows(Slot& s);
+  // The client's own measurement of this slot's last handshake, copied into the slot when it
+  // changes (task p1.32-94): read on every pass, because a handshake ends on the client's task.
+  void readHandshake(int i);
   // The highest slot that is up or opening closes and stays down kHeapYieldMs, with `why` as its
   // last error and `logWhy` on the log; true when there was one.
   bool yieldHighest(const char* why, const char* logWhy);

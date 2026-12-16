@@ -21,7 +21,27 @@ const char* KeepAlive::whyText(Why w) {
   return "";
 }
 
+namespace {
+
+// A call is in flight from the top of `call()` to every one of its returns (task p1.32-94): a
+// slot does not begin a handshake underneath one. A guard rather than a line at each return,
+// because a return added later would otherwise leave the mark standing for ever.
+struct CallInFlight {
+  platform::HandshakeTurn* turn;
+  explicit CallInFlight(platform::HandshakeTurn* t) : turn(t) {
+    if (turn != nullptr) turn->callBegan();
+  }
+  ~CallInFlight() {
+    if (turn != nullptr) turn->callEnded();
+  }
+  CallInFlight(const CallInFlight&) = delete;
+  CallInFlight& operator=(const CallInFlight&) = delete;
+};
+
+}  // namespace
+
 Attempt KeepAlive::call(Transport& t, Root root, uint32_t nowEpoch) {
+  const CallInFlight inFlight(turn_);
   counters_.calls++;
   lastHandshook_ = false;
   lastReopened_ = false;
@@ -41,6 +61,9 @@ Attempt KeepAlive::call(Transport& t, Root root, uint32_t nowEpoch) {
   }
   if (!reuse) {
     t.close();  // nothing kept, or not the right thing: start from a client with no history
+    // A handshake, and on a board without PSRAM a turn to wait for: a broker slot that is in
+    // its own handshake has it, and this waits kHandshakeWaitMs for it at most (task p1.32-94).
+    if (turn_ != nullptr) turn_->awaitSlot();
     counters_.handshakes++;
     lastHandshook_ = true;
   }
@@ -54,6 +77,7 @@ Attempt KeepAlive::call(Transport& t, Root root, uint32_t nowEpoch) {
     counters_.reopened++;
     lastReopened_ = true;
     t.close();
+    if (turn_ != nullptr) turn_->awaitSlot();
     counters_.handshakes++;
     lastHandshook_ = true;
     a = t.exchange(root);

@@ -354,6 +354,17 @@ bool Observer::describeObserver(HeartbeatObserver& out) {
   return true;
 }
 
+int Observer::fillCounters(ExtraCounter* out, int cap) {
+  if (out == nullptr || cap < 2) return 0;
+  out[0].name = "observerGaveWay";
+  out[0].value = link_.heapYields();
+  out[0].note = "times a broker slot closed so the MeshMaster uplink could have the heap";
+  out[1].name = "observerErrors";
+  out[1].value = link_.transportErrors();
+  out[1].note = "times a broker slot's connection failed or was lost";
+  return 2;
+}
+
 bool Observer::slotShown(int slot) const {
   if (slot < 0 || slot >= observer::kSlots) return false;
   if (slot < slotsOnBoard()) return true;
@@ -417,9 +428,24 @@ void Observer::describe(char* out, size_t cap) const {
     std::snprintf(out, cap, "off: %s; %s; %lu frame(s) heard while off", why_, slots, static_cast<unsigned long>(heardWhileOff_));
     return;
   }
-  std::snprintf(out, cap, "%s; iata %s, origin \"%s\"; %lu packet message(s) made, %lu did not fit; %d of %d slot(s) connected (get mqtt.status)",
+  // *1 of 2, waiting for heap* and not an error (task p1.32-94, deliverable 4): a board with
+  // room for one slot runs one, and the line says which of the two answers it is - the heap, or
+  // something gone wrong that the slot's own line names. Every configured slot that is not
+  // connected and is waiting for heap is counted here; the rest are left to their own lines.
+  int waiting = 0;
+  for (int s = 0; s < observer::kSlots; s++) {
+    const observer::SlotView v = link_.view(s);
+    if (v.configured && v.state == observer::SlotState::WaitingForHeap) waiting++;
+  }
+  char heap[72];
+  heap[0] = '\0';
+  if (waiting > 0) {
+    std::snprintf(heap, sizeof heap, ", %d waiting for heap (not an error)", waiting);
+  }
+  std::snprintf(out, cap,
+                "%s; iata %s, origin \"%s\"; %lu packet message(s) made, %lu did not fit; %d of %d slot(s) connected%s (get mqtt.status)",
                 slots, iata_, origin(), static_cast<unsigned long>(formatted_), static_cast<unsigned long>(notFitting_),
-                link_.connectedSlots(), link_.configuredSlots());
+                link_.connectedSlots(), link_.configuredSlots(), heap);
 }
 
 }  // namespace mm

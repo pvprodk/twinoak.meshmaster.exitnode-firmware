@@ -18,6 +18,10 @@ namespace {
 
 volatile bool g_watching = false;
 volatile uint32_t g_lowest = 0xFFFFFFFFu;
+// The slot channel (task p1.32-94): a broker slot's handshake, which runs on esp-mqtt's own task
+// and may have an uplink call beside it on the pair above.
+volatile bool g_slotWatching = false;
+volatile uint32_t g_slotLowest = 0xFFFFFFFFu;
 bool g_installed = false;
 
 #if defined(BOARD_HAS_PSRAM)
@@ -27,7 +31,8 @@ volatile uint32_t g_fallbacks = 0;
 
 void noteFree() {
   const uint32_t f = ESP.getFreeHeap();
-  if (f < g_lowest) g_lowest = f;
+  if (g_watching && f < g_lowest) g_lowest = f;
+  if (g_slotWatching && f < g_slotLowest) g_slotLowest = f;
 }
 
 void* wrappedCalloc(size_t n, size_t size) {
@@ -43,7 +48,7 @@ void* wrappedCalloc(size_t n, size_t size) {
   }
 #endif
   if (p == nullptr) p = coreMbedtlsCalloc(n, size);
-  if (g_watching) noteFree();
+  if (g_watching || g_slotWatching) noteFree();
   return p;
 }
 
@@ -65,12 +70,22 @@ void watchBegin(uint32_t freeNow) {
 }
 
 void sample() {
-  if (g_watching) noteFree();
+  if (g_watching || g_slotWatching) noteFree();
 }
 
 uint32_t watchEnd() {
   g_watching = false;
   return g_lowest;
+}
+
+void slotWatchBegin(uint32_t freeNow) {
+  g_slotLowest = freeNow;
+  g_slotWatching = true;
+}
+
+uint32_t slotWatchEnd() {
+  g_slotWatching = false;
+  return g_slotLowest;
 }
 
 bool psramInUse() {

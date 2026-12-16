@@ -10,6 +10,14 @@
 //                 buffers, the session's keys - is followed by a read of the free internal
 //                 heap, so that the lowest free heap during a call is exact for mbedtls's share
 //                 of it. Task 30's measurement; src/agent/AgentClient.cpp reads the result.
+//   and a slot's  the same watch again, on a channel of its own (slotWatchBegin .. slotWatchEnd),
+//                 for a broker slot's handshake - which the uplink's channel cannot carry,
+//                 because a slot's handshake runs on esp-mqtt's task and may well have an
+//                 uplink call over a kept connection running beside it. Task p1.32-94's
+//                 measurement; src/net/MqttClient.cpp begins it at open() and ends it on its own
+//                 task at the event that ends the handshake. **One slot holds it at a time**,
+//                 which is what src/platform/Handshakes.h and the state machine's own rule
+//                 between the two slots guarantee between them.
 //   PSRAM         on a board built with BOARD_HAS_PSRAM (the Heltec V4, boards/heltec_v4.json),
 //                 an allocation of kPsramFromBytes and over goes to PSRAM, with the internal heap
 //                 as the fallback when PSRAM has no room; smaller ones stay internal. That is the
@@ -55,6 +63,11 @@ void watchBegin(uint32_t freeNow);
 void sample();
 // Stop watching and return the lowest free internal heap seen.
 uint32_t watchEnd();
+
+// The slot channel (task p1.32-94), the same three calls over their own two variables: a broker
+// slot's handshake, measured while an uplink call may be in flight on the channel above.
+void slotWatchBegin(uint32_t freeNow);
+uint32_t slotWatchEnd();
 
 // True when this image routes large mbedtls allocations to PSRAM and PSRAM was found at boot.
 bool psramInUse();

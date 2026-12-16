@@ -70,6 +70,7 @@
 #endif
 #include "observer/Observer.h"
 #include "platform/BootMarks.h"
+#include "platform/Handshakes.h"
 #include "platform/LoopStack.h"
 #include "platform/BootChoice.h"
 #include "platform/Esp32Platform.h"
@@ -140,6 +141,11 @@ mm::Oled oled;
 mm::Observer observer;  // the observer dialect over this board's frames (task p1.7-26) and its two broker connections (27)
 mm::MqttClient mqttSlot1;  // the clients the observer's two slots run on: esp-mqtt, one task each, verified TLS
 mm::MqttClient mqttSlot2;
+// One TLS handshake at a time on a board without PSRAM (task p1.32-94, src/platform/Handshakes.h):
+// the broker slots' clients and the uplink's kept connection take turns at the one moment that
+// costs this board more heap than it has. Begun in setup() with the board's own answer to whether
+// it needs to.
+mm::platform::HandshakeTurn handshakeTurn;
 // Fetching a release into the other application slot (task p1.15-59). The fetch is a step
 // machine driven from loop(), one request a pass, so that a file of 1.4 MB does not starve the
 // mesh, the console or the watchdog; `update fetch <id>` starts it and the steps go to the log,
@@ -369,6 +375,10 @@ mm::platform::HeapReading bootHeapReading() {
   return r;
 }
 uint32_t randomBits() { return esp_random(); }
+// The rest the handshake turn takes between looks (src/platform/Handshakes.h): the core's own
+// `delay`, which yields to the other tasks - esp-mqtt's among them, which is the task whose
+// handshake is being waited for.
+void restAMoment(uint32_t ms) { delay(ms); }
 
 // What the uplink's calls tell the observer (src/observer/Connection.h): a call that failed for
 // want of memory, and - since task p1.8-31 - every call's cost, so the gate reads what a call
@@ -397,6 +407,24 @@ void handUplinkToObserver() {
 // The neighbour sweep's "a job is open" (task p1.8-33, src/observer/Neighbours.h): from the
 // claim to the end of the job, whatever the mesh's peer says, nothing of the sweep goes on the air.
 bool jobOpen() { return jobs.openJob() != nullptr; }
+
+// A slot task's stack, when it runs low (task p1.32-94, src/platform/LoopStack.h). Slot 1 of
+// Risskov had 1 716 bytes of its 6 144 free at the least a minute after a start on 16 December,
+// and the only way to know was to type `get mqtt.status` and read it. One warn line per task,
+// once: the figure only falls, so a line every pass would be a line for ever. Whether 6 144 is
+// enough is a board's to say; this is the board saying it.
+mm::platform::StackWatch slotStack[mm::observer::kSlots];
+void watchSlotStacks() {
+  const mm::MqttClient* const clients[mm::observer::kSlots] = {&mqttSlot1, &mqttSlot2};
+  for (int s = 0; s < observer.slotsOnBoard(); s++) {
+    char who[20];
+    std::snprintf(who, sizeof who, "slot %d task", s + 1);
+    char line[mm::platform::kStackLineCap];
+    if (slotStack[s].ranLow(who, mm::MqttClient::kTaskStackBytes, clients[s]->stackLowWater(), line, sizeof line)) {
+      mm::logf(mm::LogLevel::Warn, "stack: %s", line);
+    }
+  }
+}
 
 // What the board measures for the observer's status message (src/observer/Observer.h,
 // BoardStats): the radio's noise floor, the dispatcher's air-time counters in whole seconds,
@@ -738,7 +766,7 @@ void printKeyNote(const mm::KeyDef& key, Stream& out) {
 // are, and the least stack the clients' tasks ever had, under the loop task's own line for
 // scale. `status` has that loop task line too (task p1.18-67); the slots' are only here.
 void printMqttStatus(Stream& out) {
-  char line[400];
+  char line[480];
   observer.describe(line, sizeof line);
   out.printf("observer  %s\r\n", line);
   for (int s = 0; s < mm::observer::kSlots; s++) {
@@ -763,6 +791,15 @@ void printMqttStatus(Stream& out) {
                static_cast<unsigned long>(c.lowest), static_cast<unsigned long>(c.freeAfter));
   }
   out.print("\r\n");
+  // And what each slot's own handshake cost the internal heap (task p1.32-94), which is the
+  // figure the gate's second condition is made of: free before, the least during, and when. The
+  // uplink's call has been measured like this since task p1.8-30 and a slot's never was.
+  for (int s = 0; s < observer.slotsOnBoard(); s++) {
+    observer.describeHandshake(s, line, sizeof line);
+    out.printf("handshake %s\r\n", line);
+  }
+  handshakeTurn.describe(line, sizeof line);
+  out.printf("turns     %s\r\n", line);
   if (mm::tlsheap::psramInUse()) {
     out.printf("tls       buffers of %u bytes and over in psram: %lu allocation(s) routed there, %lu fell back to internal heap\r\n",
                static_cast<unsigned>(mm::tlsheap::kPsramFromBytes), static_cast<unsigned long>(mm::tlsheap::psramRouted()),
@@ -1482,6 +1519,14 @@ void setup() {
   // (src/net/MqttClient.h), signed in with this identity's own key and verified against the
   // roots in src/agent/TlsRoots.h. The tap is set only with an identity, because a message
   // without an origin_id is nothing a broker could file.
+  // **One handshake at a time** (task p1.32-94), and the one place the board is asked whether it
+  // needs to be: a board whose large mbedtls allocations go to PSRAM (src/platform/TlsHeap.h) has
+  // no two handshakes meeting in its internal heap, so it takes no turns and nothing of it waits
+  // for anything it did not wait for before. A Heltec V3 has no PSRAM and does.
+  handshakeTurn.begin(!mm::observer::boardProfile().psram, &millisNow, &restAMoment);
+  mqttSlot1.takeTurnsWith(&handshakeTurn, 0);
+  mqttSlot2.takeTurnsWith(&handshakeTurn, 1);
+  server.takeTurnsWith(&handshakeTurn);
   mm::observer::Client* const mqttClients[mm::observer::kSlots] = {&mqttSlot1, &mqttSlot2};
   mm::observer::Environment observerEnv;
   observerEnv.millis = &millisNow;
@@ -1492,6 +1537,7 @@ void setup() {
   observerEnv.largestPsram = &psramLargestBlock;
   observerEnv.random = &randomBits;
   observerEnv.caPem = mm::kCarriedRootsPem;
+  observerEnv.handshakes = &handshakeTurn;
   observer.begin(settings, identity_ok ? &the_mesh.self_id : nullptr, identity_ok ? public_key_hex : nullptr,
                  board.getManufacturerName(), &clockForLog, mqttClients, observerEnv);
   if (identity_ok) the_mesh.setRxTap(&observer);
@@ -1512,6 +1558,11 @@ void setup() {
   // library knows nothing of brokers; MeshMaster shows the state and configures none of it
   // (meshmaster.dk D-46).
   agent.setHeartbeatObserver(&observer);
+  // And the observer's two counters beside the library's own six (task p1.32-94): how often a
+  // slot closed so the uplink could have the heap, and how often a slot's connection failed or
+  // was lost. The library knows neither name; `errors` at the console lists them under the same
+  // heading, and meshmaster.dk keeps a row for each as it does for the six.
+  agent.setExtraCounters(&observer);
   // And the update in the heartbeat, the ask in its reply and its one result (task p1.15-61): the
   // loop carries the three and decides none of them, and a build with no release key writes no
   // member at all (agent/AgentLoop.h, IUpdateProvider).
@@ -1606,6 +1657,9 @@ void loop() {
   observer.setLinkUp(the_link.up());
   handUplinkToObserver();
   observer.loop();
+  // And what the slots' own tasks have left of their stacks (task p1.32-94): one warn line each,
+  // once, and nothing at all on a board whose figures are healthy.
+  watchSlotStacks();
 
   console.loop();
 #ifdef DISPLAY_CLASS

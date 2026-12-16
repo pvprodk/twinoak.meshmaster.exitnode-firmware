@@ -3,11 +3,14 @@
 #include <cstdio>
 #include <cstring>
 
+#include <Arduino.h>  // millis() and ESP.getFreeHeap(), for what a handshake costs (task p1.32-94)
 #include <esp_err.h>
 #include <esp_tls_errors.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <mqtt_client.h>
+
+#include "platform/TlsHeap.h"
 
 // The ESP32 core's certificate bundle, the same blob src/agent/AgentClient.cpp names: the Mozilla
 // roots as libmbedtls.a of the framework carries them.
@@ -123,15 +126,22 @@ void MqttClient::onEvent(void* raw) {
   switch (event->event_id) {
     case MQTT_EVENT_CONNECTED:
       connected_ = true;
+      // The handshake is behind us: this is the moment the measurement of it ends, and it is on
+      // this task and not the loop's (task p1.32-94).
+      endHandshake(true);
       p.event = observer::ClientEvent::Connected;
       push(p);
       return;
     case MQTT_EVENT_DISCONNECTED:
       connected_ = false;
+      endHandshake(true);
       p.event = observer::ClientEvent::Disconnected;
       push(p);
       return;
     case MQTT_EVENT_ERROR: {
+      // A handshake that failed is a handshake that cost the heap what it cost: the figures are
+      // kept, and they are the ones the gate most needs.
+      endHandshake(true);
       const esp_mqtt_error_codes_t* e = event->error_handle;
       if (e == nullptr) {
         p.event = observer::ClientEvent::Error;
@@ -196,6 +206,15 @@ bool MqttClient::open(const observer::ClientConfig& cfg, char* reason, size_t ca
   close();
   stackLowWater_ = 0;
 
+  // What this handshake costs the internal heap, and the board's turn at making one (task
+  // p1.32-94). Both begin here, before esp-mqtt allocates a byte of the client, and both end on
+  // this client's own task at the event that ends the handshake - or on this one, at any of the
+  // failure returns below, which never got as far as a handshake at all.
+  handshakeBefore_ = ESP.getFreeHeap();
+  tlsheap::slotWatchBegin(handshakeBefore_);
+  handshaking_ = true;
+  if (turn_ != nullptr) turn_->slotBegan(slot_);
+
   esp_mqtt_client_config_t c = {};
   c.uri = cfg.uri;
   c.event_handle = &eventThunk;
@@ -225,12 +244,14 @@ bool MqttClient::open(const observer::ClientConfig& cfg, char* reason, size_t ca
   }
   if (c.cert_pem == nullptr && c.crt_bundle_attach == nullptr) {
     if (reason != nullptr) std::snprintf(reason, cap, "no CA store: not opened");
+    endHandshake(false);
     return false;
   }
 
   client_ = esp_mqtt_client_init(&c);
   if (client_ == nullptr) {
     if (reason != nullptr) std::snprintf(reason, cap, "no memory for the client");
+    endHandshake(false);
     return false;
   }
   const esp_err_t started = esp_mqtt_client_start(client_);
@@ -238,12 +259,45 @@ bool MqttClient::open(const observer::ClientConfig& cfg, char* reason, size_t ca
     esp_mqtt_client_destroy(client_);
     client_ = nullptr;
     if (reason != nullptr) std::snprintf(reason, cap, "the client did not start (esp %d)", static_cast<int>(started));
+    endHandshake(false);
     return false;
   }
   return true;
 }
 
+void MqttClient::endHandshake(bool keep) {
+  if (!handshaking_) {
+    // The turn is let go all the same: close() calls this over a client that never held one, and
+    // slotEnded ignores a slot that does not hold it.
+    if (turn_ != nullptr) turn_->slotEnded(slot_);
+    return;
+  }
+  handshaking_ = false;
+  const uint32_t lowest = tlsheap::slotWatchEnd();
+  if (keep) {
+    handshakeLowest_ = lowest;
+    handshakeAtMillis_ = millis();
+    handshakeAny_ = true;  // last: a reader on the loop task never assembles half a record
+  }
+  if (turn_ != nullptr) turn_->slotEnded(slot_);
+}
+
+bool MqttClient::lastHandshake(observer::HandshakeCost& out) {
+  out = observer::HandshakeCost();
+  if (!handshakeAny_) return false;
+  out.any = true;
+  out.freeBefore = handshakeBefore_;
+  out.lowest = handshakeLowest_;
+  out.atMillis = handshakeAtMillis_;
+  return true;
+}
+
 void MqttClient::close() {
+  // A handshake nobody ever saw end - the state machine's kConnectTimeoutMs, WiFi going away,
+  // a fetch standing the slots down - is discarded rather than recorded: there is no moment to
+  // call its end, and a figure read off half a handshake would be the gate's figure for the
+  // rest of the boot. The turn goes back here whatever happened.
+  endHandshake(false);
   if (client_ != nullptr) {
     // destroy() stops the task first when it is running (esp-mqtt joins it), then frees the
     // client, its buffers and the TLS context.

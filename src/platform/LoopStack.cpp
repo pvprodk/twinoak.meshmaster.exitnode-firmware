@@ -29,5 +29,17 @@ void loopStackLine(char* out, size_t cap) {
            static_cast<unsigned long>(s.leastEverFree));
 }
 
+bool StackWatch::ranLow(const char* who, uint32_t sizeBytes, uint32_t leastEverFree, char* out, size_t cap) {
+  if (warned_) return false;
+  if (leastEverFree == 0 || leastEverFree >= kStackLowBytes) return false;
+  warned_ = true;
+  if (out != nullptr && cap > 0) {
+    snprintf(out, cap, "%s: %lu of %lu bytes free at the least, under %lu", who != nullptr ? who : "a task",
+                  static_cast<unsigned long>(leastEverFree), static_cast<unsigned long>(sizeBytes),
+                  static_cast<unsigned long>(kStackLowBytes));
+  }
+  return true;
+}
+
 }  // namespace platform
 }  // namespace mm

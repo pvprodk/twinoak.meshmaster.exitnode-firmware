@@ -23,12 +23,21 @@
 // 401 halt are AgentClient's and the library's as before. What this adds is `counters()` - how
 // many handshakes for how many calls - which `status` prints.
 //
+// **And since task p1.32-94, the board's turn at a handshake.** On a board without PSRAM a
+// broker slot's handshake and the uplink's must not meet in the internal heap, so a call that
+// has to open a connection waits for a slot's handshake to end - fifteen seconds at most, and
+// then it goes, because the uplink is never the one to lose (`takeTurnsWith`,
+// src/platform/Handshakes.h). A call that reuses what is kept waits for nothing: there is no
+// handshake in it. A policy given no turn is the policy of task p1.8-30 exactly.
+//
 // Host-portable: no Arduino, no socket, nothing of the board. The native build compiles it
 // (platformio.ini, [env:native] build_src_filter), like observer/Connection.cpp before it.
 
 #pragma once
 
 #include <cstdint>
+
+#include "platform/Handshakes.h"
 
 namespace mm {
 namespace uplink {
@@ -78,6 +87,11 @@ enum class Why : uint8_t {
 
 class KeepAlive {
  public:
+  // Whose turn this policy waits for before a handshake, and marks its call to (task p1.32-94).
+  // nullptr - the default - is a board that takes no turns: a board with PSRAM, and every host
+  // test that asked for none.
+  void takeTurnsWith(platform::HandshakeTurn* turn) { turn_ = turn; }
+
   // One call, under the rules above. `nowEpoch` is what `keptSince()` remembers.
   Attempt call(Transport& t, Root root, uint32_t nowEpoch);
 
@@ -117,6 +131,7 @@ class KeepAlive {
   bool lastReopened_ = false;
   uint32_t linkConnects_ = 0;  // Link::connects() when linkRemade() last looked
   bool linkSeen_ = false;
+  platform::HandshakeTurn* turn_ = nullptr;  // task p1.32-94; nullptr waits for nothing
 };
 
 }  // namespace uplink

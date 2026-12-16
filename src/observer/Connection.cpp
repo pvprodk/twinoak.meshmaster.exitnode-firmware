@@ -49,6 +49,23 @@ void wipe(char* buf, size_t len) {
 // Wrap-safe "now is at or past `at`".
 bool reached(uint32_t now, uint32_t at) { return static_cast<int32_t>(now - at) >= 0; }
 
+// The heap at a failure, after the reason the failure already had (task p1.32-94, deliverable 5):
+// a connect that failed for want of memory and one that failed for a closed port read the same
+// on the page until the two figures are beside them.
+//
+// Appended whole or not at all. A slot's `last error` is 120 bytes because that is what the
+// server keeps of it (kLastErrorCap), and the one reason long enough to crowd the figures out is
+// the chain refusal - which is not about memory at all and keeps its own words rather than losing
+// their tail. The log line, which has room, carries the figures whatever the reason.
+void appendHeap(char* out, size_t cap, uint32_t free, uint32_t largest) {
+  char tail[72];
+  std::snprintf(tail, sizeof tail, "; heap %lu free, largest block %lu", static_cast<unsigned long>(free),
+                static_cast<unsigned long>(largest));
+  const size_t at = std::strlen(out);
+  if (at + std::strlen(tail) + 1 > cap) return;
+  std::snprintf(out + at, cap - at, "%s", tail);
+}
+
 }  // namespace
 
 const char* slotStateName(SlotState s) {
@@ -287,6 +304,17 @@ bool Connections::heapAllows(Slot& s) {
                   static_cast<unsigned long>(needLargest));
     return false;
   }
+  // ...and what a handshake of a slot of this board has actually been measured taking (task
+  // p1.32-94). The sum above is what a slot costs *at rest*; this is the peak while it opens,
+  // and on 16 December it was the peak that took Risskov under the floor. Nothing is asked until
+  // a handshake has been measured on this boot, and then the three figures are the reason.
+  const HandshakeCost h = lastHandshake();
+  if (h.any && free < h.took() + kHeapFloorBytes) {
+    std::snprintf(s.lastError, sizeof s.lastError, "heap %lu free, the last handshake took %lu, floor %lu",
+                  static_cast<unsigned long>(free), static_cast<unsigned long>(h.took()),
+                  static_cast<unsigned long>(kHeapFloorBytes));
+    return false;
+  }
   if (b.psram) {
     const uint32_t freePs = env_.freePsram != nullptr ? env_.freePsram() : 0;
     const uint32_t largestPs = env_.largestPsram != nullptr ? env_.largestPsram() : 0;
@@ -298,6 +326,42 @@ bool Connections::heapAllows(Slot& s) {
     }
   }
   return true;
+}
+
+// The client measures its own handshake and the loop task reads it here, every pass: the
+// handshake ends on the client's task, so there is no moment of this file's that is "after" it.
+void Connections::readHandshake(int i) {
+  if (clients_[i] == nullptr) return;
+  HandshakeCost c;
+  if (!clients_[i]->lastHandshake(c)) return;
+  if (!c.any) return;
+  slots_[i].handshake = c;
+}
+
+HandshakeCost Connections::lastHandshake() const {
+  HandshakeCost best;
+  for (const Slot& s : slots_) {
+    if (!s.handshake.any) continue;
+    if (!best.any || reached(s.handshake.atMillis, best.atMillis)) best = s.handshake;
+  }
+  return best;
+}
+
+HandshakeCost Connections::slotHandshake(int slot) const {
+  if (slot < 0 || slot >= kSlots) return HandshakeCost();
+  return slots_[slot].handshake;
+}
+
+uint32_t Connections::heapYields() const {
+  uint32_t n = 0;
+  for (const Slot& s : slots_) n += s.stats.heapYields;
+  return n;
+}
+
+uint32_t Connections::transportErrors() const {
+  uint32_t n = 0;
+  for (const Slot& s : slots_) n += s.stats.errors;
+  return n;
 }
 
 bool Connections::yieldHighest(const char* why, const char* logWhy) {
@@ -449,6 +513,19 @@ void Connections::tryToOpen(int i) {
       return;
     }
   }
+  // ...and the uplink's call is the third handshaker, on a board without PSRAM (task p1.32-94,
+  // src/platform/Handshakes.h). Nothing of this slot's begins underneath a call that is already
+  // running; the other half of the bargain - a call that waits for *this* handshake - is the
+  // turn's own, and the client takes and releases it.
+  if (env_.handshakes != nullptr) {
+    char why[kReasonCap];
+    if (!env_.handshakes->slotMayOpen(why, sizeof why)) {
+      if (s.state != SlotState::WaitingForHeap) enter(s, SlotState::WaitingForHeap);
+      copyText(s.lastError, sizeof s.lastError, why);
+      s.lastHeapCheckAt = now;
+      return;
+    }
+  }
   if (!heapAllows(s)) {
     if (s.state != SlotState::WaitingForHeap) {
       enter(s, SlotState::WaitingForHeap);
@@ -506,12 +583,25 @@ void Connections::closeAndBackOff(int i, const char* why, bool refused) {
     s.stats.errors++;
   }
   copyText(s.lastError, sizeof s.lastError, why);
+  // What the heap was when it failed (task p1.32-94, deliverable 5), after the reason: a
+  // transport error reads the same whether the board had 40 000 bytes free or 11 000, and the
+  // one thing a person at the window or a card on the page needs to know is which. **A sign-in
+  // the broker refused is not such a failure** - it is the broker's answer and the board's memory
+  // had nothing to do with it - so a CONNACK carries no figures and reads exactly as it did.
+  const uint32_t free = env_.freeHeap != nullptr ? env_.freeHeap() : 0;
+  const uint32_t largest = env_.largestBlock != nullptr ? env_.largestBlock() : 0;
+  char heapText[72] = {0};
+  if (!refused) {
+    appendHeap(s.lastError, sizeof s.lastError, free, largest);
+    std::snprintf(heapText, sizeof heapText, "; heap %lu free, largest block %lu", static_cast<unsigned long>(free),
+                  static_cast<unsigned long>(largest));
+  }
   s.backoffMs = nextBackoffMs(s.backoffMs, kFirstBackoffMs, kMaxBackoffMs);
   const uint32_t wait = withJitter(s.backoffMs, env_.random != nullptr ? env_.random() : 0);
   s.nextAttemptAt = env_.millis() + wait;
   enter(s, SlotState::BackingOff);
-  report(LogLevel::Warn, "observer: slot %d %s: %s%s; next attempt in %lu s (%lu refusal(s), %lu error(s))", i + 1, s.cfg.name,
-         refused ? "sign-in refused: " : "", why, static_cast<unsigned long>((wait + 999) / 1000),
+  report(LogLevel::Warn, "observer: slot %d %s: %s%s%s; next attempt in %lu s (%lu refusal(s), %lu error(s))", i + 1,
+         s.cfg.name, refused ? "sign-in refused: " : "", why, heapText, static_cast<unsigned long>((wait + 999) / 1000),
          static_cast<unsigned long>(s.stats.refusals), static_cast<unsigned long>(s.stats.errors));
 }
 
@@ -562,6 +652,8 @@ void Connections::pollEvents(int i) {
         clients_[i]->close();
         s.stats.errors++;
         copyText(s.lastError, sizeof s.lastError, reason[0] != '\0' ? reason : "no memory for the connection");
+        appendHeap(s.lastError, sizeof s.lastError, env_.freeHeap != nullptr ? env_.freeHeap() : 0,
+                   env_.largestBlock != nullptr ? env_.largestBlock() : 0);
         s.lastHeapCheckAt = env_.millis();
         enter(s, SlotState::WaitingForHeap);
         report(LogLevel::Warn, "observer: slot %d %s: %s; waiting for heap", i + 1, s.cfg.name, s.lastError);
@@ -689,6 +781,11 @@ void Connections::loop() {
   const uint32_t now = env_.millis();
   for (int i = 0; i < kSlots; i++) {
     Slot& s = slots_[i];
+    // What this slot's client measured of its last handshake (task p1.32-94), before anything
+    // else: it is what the gate asks for below, and it is read on every pass because a handshake
+    // ends on the client's own task and no moment of this file's is "after" it. A slot that is
+    // off is read too - its last handshake is still the board's latest figure.
+    readHandshake(i);
     if (s.state == SlotState::Off) continue;
     // Standing down for a fetch: nothing at all, not even WiFi going away and coming back, moves
     // a slot out of it. standUpAfterFetch() is the one way out, and the hold a *fetched* ending
@@ -892,6 +989,7 @@ SlotView Connections::view(int slot) const {
   v.root = rootName(s.useBundle);
   v.lastError = s.lastError;
   v.queued = s.queueSize;
+  v.handshake = s.handshake;
   v.stats = s.stats;
   if (s.state == SlotState::BackingOff) {
     v.waitMs = reached(now, s.nextAttemptAt) ? 0 : s.nextAttemptAt - now;
@@ -986,14 +1084,45 @@ void Connections::describeGate(char* out, size_t cap) const {
   if (uplinkMeasured_) {
     std::snprintf(lowest, sizeof lowest, ", its last call's lowest %lu", static_cast<unsigned long>(lastUplinkLowest_));
   }
+  // And what a handshake of a slot of this board has been measured taking (task p1.32-94): the
+  // second condition, with the figure it is made of, or that none has been measured on this boot
+  // and the gate is therefore the sum above and nothing else.
+  char shake[96] = {0};
+  const HandshakeCost h = lastHandshake();
+  if (h.any) {
+    std::snprintf(shake, sizeof shake, "; a measured slot handshake took %lu, so free heap >= %lu too",
+                  static_cast<unsigned long>(h.took()), static_cast<unsigned long>(h.took() + kHeapFloorBytes));
+  } else {
+    std::snprintf(shake, sizeof shake, "; no slot handshake measured yet");
+  }
   std::snprintf(out, cap,
                 "%s opens %d slot(s) while free heap >= %lu (one slot %lu + the uplink's dip %lu %s + floor %lu + margin %lu) "
-                "and the largest block >= %lu (now %lu and %lu)%s; a call under the floor%s closes the highest slot for %lu min",
+                "and the largest block >= %lu (now %lu and %lu)%s%s; a call under the floor%s closes the highest slot for %lu min",
                 b.name, b.slots, static_cast<unsigned long>(gateNeedBytes()), static_cast<unsigned long>(b.slotInternalBytes),
                 static_cast<unsigned long>(uplinkDipBytes()), uplinkMeasured_ ? "measured" : "assumed",
                 static_cast<unsigned long>(kHeapFloorBytes), static_cast<unsigned long>(kGateMarginBytes),
                 static_cast<unsigned long>(b.psram ? kPsramThresholdBytes : kTlsBufferBytes), static_cast<unsigned long>(free),
-                static_cast<unsigned long>(largest), psram, lowest, static_cast<unsigned long>(kHeapYieldMs / 60000));
+                static_cast<unsigned long>(largest), psram, shake, lowest, static_cast<unsigned long>(kHeapYieldMs / 60000));
+}
+
+// What slot `slot`'s last handshake cost the internal heap (task p1.32-94, deliverable 2): the
+// uplink's call has been measured like this since task p1.8-30 and a slot's never was, so a
+// board that lost its slots said nothing at all about the moment it lost them in.
+void Connections::describeHandshake(int slot, char* out, size_t cap) const {
+  if (out == nullptr || cap == 0) return;
+  if (slot < 0 || slot >= kSlots) {
+    out[0] = '\0';
+    return;
+  }
+  const HandshakeCost& h = slots_[slot].handshake;
+  if (!h.any) {
+    std::snprintf(out, cap, "slot %d: none measured yet", slot + 1);
+    return;
+  }
+  const uint32_t now = env_.millis != nullptr ? env_.millis() : 0;
+  std::snprintf(out, cap, "slot %d: %lu free before, %lu the least during (%lu taken), %lu s ago", slot + 1,
+                static_cast<unsigned long>(h.freeBefore), static_cast<unsigned long>(h.lowest),
+                static_cast<unsigned long>(h.took()), static_cast<unsigned long>((now - h.atMillis) / 1000));
 }
 
 }  // namespace observer

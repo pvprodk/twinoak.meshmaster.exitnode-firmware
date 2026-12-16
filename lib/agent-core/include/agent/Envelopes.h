@@ -63,6 +63,11 @@ struct ErrorCounter {
   long long value;
 };
 
+// How many of them this library keeps itself (AgentLoop.cpp, doHeartbeat): `overheard`,
+// `wifiReconnects`, `httpFailures`, `observationsDropped`, `resultsDropped` and `reboots`. A
+// consumer's own are added after them and are bounded apart (AgentLoop.h, kExtraCounterCap).
+constexpr int kHeartbeatCounters = 6;
+
 // One broker a consumer publishes to as an *observer*, as the heartbeat reports it
 // (AgentObserverSlot; meshmaster.dk's D-46 and its task p4.17-140). This library knows nothing
 // about what an observer is or does - no broker, no topic, no key - and nothing here is filled

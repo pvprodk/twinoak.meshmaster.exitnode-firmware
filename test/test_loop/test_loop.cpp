@@ -901,6 +901,85 @@ class FakeObserverProvider : public mm::IHeartbeatObserver {
   mm::HeartbeatObserverSlot slots[2];
 };
 
+// A consumer's own counters (task p1.32-94): this library knows neither name and writes both
+// after its own six, in the same `errors` object.
+struct FakeExtraCounters : public mm::IExtraCounters {
+  int asked = 0;
+  int count = 2;
+  long long gaveWay = 2;
+  long long errors = 11;
+
+  int fillCounters(mm::ExtraCounter* out, int cap) override {
+    asked++;
+    if (out == nullptr || cap < 2) return 0;
+    out[0].name = "observerGaveWay";
+    out[0].value = gaveWay;
+    out[0].note = "times a broker slot closed so the uplink could have the heap";
+    out[1].name = "observerErrors";
+    out[1].value = errors;
+    out[1].note = nullptr;
+    return count;
+  }
+};
+
+TEST_F(LoopTest, AConsumersOwnCountersGoAfterTheSixAndAreAskedAtEachHeartbeat) {
+  FakeExtraCounters counters;
+  loop.setExtraCounters(&counters);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(counters.asked, 1) << "asked once per heartbeat";
+  const std::string errors = memberOf(server.heartbeats()[0], "errors");
+  EXPECT_NE(errors.find("\"reboots\":0,\"observerGaveWay\":2,\"observerErrors\":11}"), std::string::npos)
+      << "the two go after the six, in that order: " << errors;
+
+  // The next heartbeat asks again and takes the answer as it is then.
+  counters.gaveWay = 3;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_EQ(counters.asked, 2);
+  EXPECT_NE(memberOf(server.heartbeats()[1], "errors").find("\"observerGaveWay\":3"), std::string::npos);
+
+  // And `errors` at the console lists them, by the same names and with the note the provider
+  // gave - or "this board's own" for one that gave none.
+  class Out : public mm::TextOut {
+   public:
+    void write(const char* text, size_t len) override { out.append(text, len); }
+    std::string out;
+  };
+  Out report;
+  loop.reportErrors(report);
+  EXPECT_NE(report.out.find("observerGaveWay      3  (times a broker slot closed so the uplink could have the heap)"),
+            std::string::npos)
+      << report.out;
+  EXPECT_NE(report.out.find("observerErrors       11  (this board's own)"), std::string::npos) << report.out;
+}
+
+TEST_F(LoopTest, AConsumerThatGivesNoCountersSendsTheSixItAlwaysSent) {
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string errors = memberOf(server.heartbeats()[0], "errors");
+  EXPECT_EQ(errors.find("observer"), std::string::npos) << errors;
+  int members = 0;
+  for (size_t at = errors.find(':'); at != std::string::npos; at = errors.find(':', at + 1)) members++;
+  EXPECT_EQ(mm::kHeartbeatCounters, members) << errors;
+
+  // ...and a provider that answers none is the same body again.
+  FakeExtraCounters none;
+  none.count = 0;
+  loop.setExtraCounters(&none);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_EQ(memberOf(server.heartbeats()[1], "errors").find("observer"), std::string::npos);
+  EXPECT_EQ(none.asked, 1);
+}
+
 TEST_F(LoopTest, AHeartbeatWithNoObserverProviderIsTheHeartbeatItAlwaysWas) {
   linkUp();
   ASSERT_TRUE(untilACall());  // config
