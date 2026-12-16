@@ -69,6 +69,7 @@
 #include "net/LinkChoice.h"
 #endif
 #include "observer/Observer.h"
+#include "platform/BootMarks.h"
 #include "platform/LoopStack.h"
 #include "platform/BootChoice.h"
 #include "platform/Esp32Platform.h"
@@ -353,6 +354,15 @@ uint32_t heapFree() { return ESP.getFreeHeap(); }  // internal heap: MALLOC_CAP_
 uint32_t heapLargestBlock() { return ESP.getMaxAllocHeap(); }
 uint32_t psramFree() { return ESP.getFreePsram(); }  // 0 on a board without PSRAM
 uint32_t psramLargestBlock() { return ESP.getMaxAllocPsram(); }
+// And what the marks of the start read (src/platform/BootMarks.h): the same two numbers
+// `status`' `heap` line prints, through the same two functions, so the `boot` line and the
+// `heap` line above it cannot drift apart.
+mm::platform::HeapReading bootHeapReading() {
+  mm::platform::HeapReading r;
+  r.freeBytes = heapFree();
+  r.largestBlock = heapLargestBlock();
+  return r;
+}
 uint32_t randomBits() { return esp_random(); }
 
 // What the uplink's calls tell the observer (src/observer/Connection.h): a call that failed for
@@ -370,6 +380,13 @@ void handUplinkToObserver() {
     const mm::AgentClient::HeapCost& c = server.lastCost();
     if (c.any) observer.onUplinkCall(c.freeBefore, c.lowest, c.freeAfter);
   }
+  // And the last three marks of the start (task p1.32-92): the uplink's first TLS handshake and
+  // each slot's first connect, each taken once and then nothing. Here, rather than in `loop()`,
+  // because the first call of all can be a heartbeat made inside a long job - and then this is
+  // where it is seen. `status`' `boot` line is where they are read.
+  if (server.line().counters().handshakes > 0) mm::platform::markBoot(mm::platform::BootMark::UplinkHandshook);
+  if (observer.slotsConnected() >= 1) mm::platform::markBoot(mm::platform::BootMark::Slot1Connected);
+  if (observer.slotsConnected() >= 2) mm::platform::markBoot(mm::platform::BootMark::Slot2Connected);
 }
 
 // The neighbour sweep's "a job is open" (task p1.8-33, src/observer/Neighbours.h): from the
@@ -669,6 +686,12 @@ void printStatus(Stream& out) {
                static_cast<unsigned long>(ESP.getMaxAllocPsram()));
   }
   out.print("\r\n");
+  // What the heap had at each mark of the start (src/platform/BootMarks.h): the figure the line
+  // above cannot give, because a board read half an hour after its start says nothing about which
+  // part of the start took the memory. Under the `heap` line, because it is the same two numbers
+  // through the same two functions.
+  mm::platform::bootLine(line, sizeof line);
+  out.printf("boot      %s\r\n", line);
   // The loop task's stack, in the same words the boot log used and from the same function
   // (src/platform/LoopStack.h): everything `setup()` and `loop()` do runs on that task, and the
   // least that was ever free of it only falls. `get mqtt.status` prints this line too, with the
@@ -1311,6 +1334,9 @@ void setup() {
   // Where `status` and the line at the end of this function get the loop task's two numbers from
   // (src/platform/LoopStack.h). Before anything that could print either.
   mm::platform::readLoopStackWith(&readLoopStack);
+  // And where the marks of the start read the heap (src/platform/BootMarks.h). Before the first
+  // of them, which is the settings store opening a few lines below.
+  mm::platform::readBootHeapWith(&bootHeapReading);
 
   mm::logBeginSerial(&clockForLog);
   if (!settings.begin()) {
@@ -1320,6 +1346,9 @@ void setup() {
     storageHealth.settingsCouldNotBeOpened();
   }
   applyLogSettings();
+  // The first mark of the start (task p1.32-92): the settings are open and nothing else has
+  // allocated yet, so this is the heap a board begins from.
+  mm::platform::markBoot(mm::platform::BootMark::SettingsOpen);
 
   Serial.println();
   LOG_I("%s", mm::firmwareString());
@@ -1369,6 +1398,9 @@ void setup() {
   } else {
     LOG_E("radio: init failed; the console works, the mesh does not");
   }
+  // The second mark: MeshCore has begun and its tables are allocated - or the radio failed and
+  // they are not, which is worth reading too.
+  mm::platform::markBoot(mm::platform::BootMark::MeshBegun);
 
   agentClock.begin(rtc_clock);
 
@@ -1426,6 +1458,9 @@ void setup() {
 #else
   the_link.use(&wifi);  // the one link a Heltec has; a board with a cable chooses in loop()
 #endif
+  // The third mark: the link has been started, with whatever the WiFi driver takes for its
+  // buffers and its tasks.
+  mm::platform::markBoot(mm::platform::BootMark::WifiStarted);
   server.begin(settings, agentClock, the_link, meshmaster_agent_version());
   fillIdentity();
   // The runner and the loop on their three seams (agent/IMesh.h, IUplink.h, IPlatform.h):

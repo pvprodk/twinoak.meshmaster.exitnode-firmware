@@ -20,7 +20,12 @@
 #                       needs one ESP-IDF key of its own, that its own sdkconfig.<board>.defaults
 #                       holds no key but the ones the script gives a reason (task p1.28-81). The
 #                       cache key names the files too, because the ESP-IDF's python environment
-#                       and tools are keyed by them as much as by platformio.ini
+#                       and tools are keyed by them as much as by platformio.ini. And since task
+#                       p1.32-92, tools/check-ram.py: this board's static RAM, read off the
+#                       linker map, against the figure tools/ram-figures.json records for it - a
+#                       board with 327 680 bytes of RAM cannot afford a slope nobody reads, and a
+#                       V3 went from 55 104 bytes of static RAM to 223 156 without one build
+#                       saying so
 #   native tests        pio test -e native (the host tests: no board, no radio), which since task
 #                       p1.5-16 compiles lib/agent-core whole - the job runner and the agent loop
 #                       among it - and whose test/test_library holds the library's boundary.
@@ -171,6 +176,20 @@ jobs:
           python tools/check-frames.py --self-test
           python tools/check-frames.py --env ${{ matrix.env }}
 
+      # And this board's static RAM has not grown (task p1.32-92). A V3 had 55 104 bytes of it at
+      # the first build, 189 452 at v0.6.0 and 223 156 at v0.7.12, and nobody read the slope until
+      # a board in the field closed a broker slot for want of heap. Every byte of static RAM is a
+      # byte the heap does not have, so the figure of each board is recorded in
+      # tools/ram-figures.json and this holds the build against it: more than 1 024 bytes over is
+      # a red build, with the archives and the symbols that grew named in the log. The figure is
+      # only ever changed in the commit that needs it (`--bless`), which makes it a line of a diff
+      # a reviewer reads. It reads the linker map and needs no toolchain, which is why the
+      # self-test runs in the native job as well.
+      - name: This board's static RAM has not grown
+        run: |
+          set -euo pipefail
+          python tools/check-ram.py --env ${{ matrix.env }} --report --top 40
+
       # The merged image is what a board out of the box is flashed with, and the partition table
       # it carries is where NVS, SPIFFS (the identity) and the application live. The check holds
       # the table this environment names against the framework's default for the board's flash
@@ -266,6 +285,14 @@ jobs:
         run: |
           set -euo pipefail
           python tools/check-frames.py --self-test
+
+      # And the RAM rail's (task p1.32-92). The rail itself needs a board build and runs in the
+      # build job; its planted maps need nothing but Python, so they run here too - a rail nobody
+      # has tested is a rail that passes because it read nothing.
+      - name: The RAM rail refuses what it must
+        run: |
+          set -euo pipefail
+          python tools/check-ram.py --self-test
 
       # The tags, which `check` below decides one of its rails from: is the version VERSION names
       # one that is already published? A checkout fetches no tag at all, so without this the answer

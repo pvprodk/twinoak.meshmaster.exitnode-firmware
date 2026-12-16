@@ -386,6 +386,48 @@ one; *nothing measured yet* is a slot that has had none. They are in
 `get mqtt.status` alone, where the rest of the observer's memory is read
 ([`observer.md`](observer.md)).
 
+### The `boot` line of `status`, and where the memory went
+
+```
+heap      free 38172, min ever 10828, largest block 24564; after the tls call 59144
+boot      free/largest block: settings 310284/204788, mesh 198432/110592, wifi 142000/90000, uplink 120392/102388, slot 1 100924/86004, slot 2 81456/70000
+stack     loop task: 16384 bytes, the least ever free 1716
+```
+
+The `heap` line is what the board has **now**. The `boot` line is what it had
+at each of six fixed marks of its **start**, free heap and largest free block,
+in the order a board passes them (`src/platform/BootMarks.h`, task p1.32-92):
+
+| mark | when it is taken |
+|---|---|
+| `settings` | the settings store is open and nothing else has allocated |
+| `mesh` | the radio and MeshCore have begun - or the radio failed and they have not |
+| `wifi` | the link has been started, with whatever the WiFi driver took for it |
+| `uplink` | the uplink's first TLS handshake to meshmaster.dk is done |
+| `slot 1`, `slot 2` | that broker slot's first connect is done |
+
+A mark the board has not reached says `not yet`, and a board that has only just
+started says `nothing measured yet`. **A mark is the first reading and no
+other**: a slot that drops and connects again an hour later does not rewrite
+what the start had.
+
+**Why it is there.** On 16 December 2026 Risskov - a Heltec V3 - had 38 172
+bytes of free heap half a minute after a power-on, where
+[`observer.md`](observer.md#what-it-costs-and-the-order-of-priority) has the
+same board at 120 392 on 2 November, and its *min ever* was already 10 828:
+under the 16 384 the observer's heap gate exists to keep. The start alone had
+taken it there, and no figure the board could print said which part of the
+start did it. Half of the fall is the image's own static RAM, which grew from
+189 452 bytes at `v0.6.0` to 223 308 today (`tools/check-ram.py`, which is now a
+rail of every build); the other half is the heap, and the `boot` line is the
+only place it is ever read.
+
+**What to do with it.** Read it a quarter of an hour after a start, with both
+slots up, and send the paste: `settings` is what the image left of the RAM,
+`settings` less `wifi` is what the link cost, and `uplink` less `slot 1` less
+`slot 2` is what each broker connection cost on **this** board rather than on
+the board of 2 November.
+
 ### The `uplink` line of `status`
 
 ```
