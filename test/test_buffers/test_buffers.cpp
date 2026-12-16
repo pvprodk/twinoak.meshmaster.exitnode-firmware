@@ -27,6 +27,7 @@
 #include <agent/Backoff.h>
 #include <agent/LogRing.h>
 #include <agent/JobEnvelopes.h>
+#include <agent/JobRunner.h>
 #include <agent/ResultBuffer.h>
 #include <agent/ServerPolicy.h>
 
@@ -144,6 +145,25 @@ TEST(ResultBuffer, AResultLargerThanTheWholeBufferIsRefusedAndKeepsTheRest) {
   long long id = 0;
   EXPECT_EQ("{\"clientId\":\"7-x\"}", oldestOf(b, id)) << "dropping everything for one result would be worse";
   EXPECT_EQ(7, id);
+}
+
+// **The arena holds the largest result this firmware can write, whole** (task p1.32-93): that
+// is what its size is, and not a round number. A result longer than the arena is refused and
+// counted as a drop - the case above - and the one result that most needs keeping while the
+// server is away is the long `config.read` that a board makes when the server comes back to find
+// the job it asked for already run. The runner's own static_assert says the same thing; this
+// says it where a reader of the tests can see it.
+TEST(ResultBuffer, ItHoldsTheLargestResultTheRunnerCanWriteWhole) {
+  EXPECT_GE(mm::ResultBuffer::kCapacityBytes, mm::JobRunner::kBodyCap);
+  EXPECT_EQ(mm::ResultBuffer::kCapacityBytes, mm::JobRunner::kBodyCap)
+      << "the arena is the largest body and no more: anything over is the tail of a second result "
+         "and 2 048 bytes of a V3's static RAM";
+
+  mm::ResultBuffer b;
+  const std::string largest = body('C', mm::JobRunner::kBodyCap);
+  EXPECT_TRUE(b.push(9, largest.c_str(), largest.size())) << "the largest result fits the arena";
+  EXPECT_EQ(0u, b.dropped());
+  EXPECT_EQ(1u, b.count());
 }
 
 TEST(ResultBuffer, ItSurvivesBeingDrainedAndFilledAgain) {

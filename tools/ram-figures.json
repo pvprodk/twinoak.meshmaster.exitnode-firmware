@@ -22,16 +22,16 @@
   ],
   "boards": {
     "heltec_v3": {
-      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
-      "total": 198804,
+      "measured": "task p1.32-93: the offline result buffer is the largest body the runner can write",
+      "total": 196756,
       "sections": {
         ".dram0.data": 74028,
-        ".dram0.bss": 124776,
+        ".dram0.bss": 122728,
         ".noinit": 0
       },
       "fill": 322,
       "archives": {
-        "src/main.cpp": 121071,
+        "src/main.cpp": 119023,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,
@@ -107,7 +107,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 56400,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
@@ -143,16 +143,16 @@
       }
     },
     "heltec_v4": {
-      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
-      "total": 198660,
+      "measured": "task p1.32-93: the offline result buffer is the largest body the runner can write",
+      "total": 196612,
       "sections": {
         ".dram0.data": 73804,
-        ".dram0.bss": 124856,
+        ".dram0.bss": 122808,
         ".noinit": 0
       },
       "fill": 345,
       "archives": {
-        "src/main.cpp": 121071,
+        "src/main.cpp": 119023,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,
@@ -227,7 +227,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 56400,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
@@ -263,16 +263,16 @@
       }
     },
     "thinknode_m7": {
-      "measured": "task p1.32-93: the settings report shares the one buffer a call works in",
-      "total": 196308,
+      "measured": "task p1.32-93: the offline result buffer is the largest body the runner can write",
+      "total": 194260,
       "sections": {
         ".dram0.data": 73252,
-        ".dram0.bss": 123056,
+        ".dram0.bss": 121008,
         ".noinit": 0
       },
       "fill": 321,
       "archives": {
-        "src/main.cpp": 121134,
+        "src/main.cpp": 119086,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,
@@ -345,7 +345,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 56400,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,

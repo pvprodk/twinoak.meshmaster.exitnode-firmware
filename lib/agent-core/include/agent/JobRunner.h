@@ -274,6 +274,12 @@ class JobRunner {
   static_assert(kBodyCap > kDataCap + sizeof(JobLog), "the body carries the data, the envelope and the log");
   static_assert(kDataOffset >= kJobResultPrefixCap,
                 "the envelope writeJobResult writes before the data must fit in front of the data");
+  // **Every result this runner can write fits the offline buffer whole** (task p1.32-93): a body
+  // longer than the arena is refused and counted as a drop, and the one result that most needs
+  // keeping while the server is away is the largest. This is why `ResultBuffer::kCapacityBytes`
+  // is the figure it is.
+  static_assert(ResultBuffer::kCapacityBytes >= kBodyCap,
+                "the offline buffer must hold the largest result the runner can write");
 
   void begin(IMesh& mesh, IUplink& server, IPlatform& platform, void (*pump)());
   void setIdentity(const char* publicKeyHex);
