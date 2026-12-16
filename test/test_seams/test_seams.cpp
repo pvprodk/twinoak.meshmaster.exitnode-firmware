@@ -23,6 +23,8 @@
 #include <agent/IMesh.h>
 #include <agent/IPlatform.h>
 #include <agent/IUplink.h>
+#include <agent/JobEnvelopes.h>
+#include <agent/Sessions.h>
 #include <agent/TextOut.h>
 
 #ifndef PROJECT_DIR
@@ -609,6 +611,80 @@ TEST(Seams, TextOutWritesWhatAStreamWouldHave) {
   std::string longText(500, 'a');
   cut.printf("%s", longText.c_str());
   EXPECT_EQ(383u, cut.out.size());
+}
+
+// ---- MeshCore's tables (task p1.32-93) ----------------------------------------------------
+
+// `MAX_CONTACTS` and `MAX_GROUP_CHANNELS` size `BaseChatMesh`'s contact and channel tables. Task
+// p1.32-92 measured what they cost this image: **nothing**, because `BaseChatMesh` is not linked
+// into it - the word does not occur once in the linker map, and the sixteen MeshCore objects that
+// are linked are the mesh, the dispatcher, the board and the helpers. The figures are an exit
+// node's all the same, so that the day something does link a chat mesh the table it starts is
+// sized for what this firmware can use at once and not for a phone's address book.
+TEST(MeshCoreTables, TheFiguresAreWhatThisFirmwareCanUseAtOnce) {
+  const std::string ini = readFile(fs::path(PROJECT_DIR) / "platformio.ini");
+  ASSERT_FALSE(ini.empty());
+
+  // One of each per board environment, and no board left behind.
+  int contacts = 0;
+  int channels = 0;
+  for (std::size_t at = ini.find("-D MAX_CONTACTS="); at != std::string::npos;
+       at = ini.find("-D MAX_CONTACTS=", at + 1)) {
+    contacts++;
+    EXPECT_EQ(ini.compare(at, std::strlen("-D MAX_CONTACTS=8"), "-D MAX_CONTACTS=8"), 0)
+        << "a board environment sizes the contact table differently";
+  }
+  for (std::size_t at = ini.find("-D MAX_GROUP_CHANNELS="); at != std::string::npos;
+       at = ini.find("-D MAX_GROUP_CHANNELS=", at + 1)) {
+    channels++;
+    EXPECT_EQ(ini.compare(at, std::strlen("-D MAX_GROUP_CHANNELS=1"), "-D MAX_GROUP_CHANNELS=1"), 0);
+  }
+  EXPECT_EQ(contacts, 3) << "heltec_v3, heltec_v4 and thinknode_m7";
+  EXPECT_EQ(channels, 3);
+
+  // And the sum is written beside them, from this firmware's own bounds.
+  EXPECT_GE(8, static_cast<int>(mm::SessionStore::kMaxSessions) + mm::kClaimMax)
+      << "the table no longer holds a repeater for every live session and every claimed job";
+  EXPECT_NE(ini.find("`SessionStore::kMaxSessions` 4"), std::string::npos) << "the sum, beside the figure";
+  EXPECT_NE(ini.find("`kClaimMax` 2"), std::string::npos);
+}
+
+// What makes a board that already holds 350 stored contacts safe: **nothing of this firmware
+// reads a contact store at all.** It keeps its identity - the companion firmware's own
+// `/identity` on SPIFFS - and leaves every other file of that firmware where it lies, so a
+// smaller table cannot drop an entry, because there is no table and nothing is loaded into one.
+TEST(MeshCoreTables, NothingOfThisFirmwareReadsAContactStore) {
+  const fs::path root(PROJECT_DIR);
+  int scanned = 0;
+  std::vector<std::string> hits;
+  for (const char* dir : {"src", "lib"}) {
+    const fs::path d = root / dir;
+    if (!fs::is_directory(d)) continue;
+    for (const auto& item : fs::recursive_directory_iterator(d)) {
+      if (!item.is_regular_file()) continue;
+      const std::string name = item.path().filename().string();
+      if (name.size() < 2) continue;
+      const std::string ext = item.path().extension().string();
+      if (ext != ".h" && ext != ".cpp") continue;
+      scanned++;
+      const std::string text = readFile(item.path());
+      // The class that owns the tables, and the companion's own contact file. A comment that
+      // names either is a hit too: there is nothing to say about a contact store here but that
+      // there is none.
+      for (const char* word : {"BaseChatMesh", "ContactInfo", "ChannelDetails", "/contacts"}) {
+        if (text.find(word) != std::string::npos) {
+          hits.push_back(fs::relative(item.path(), root).generic_string() + ": " + word);
+        }
+      }
+    }
+  }
+  EXPECT_GT(scanned, 20) << "is PROJECT_DIR " << PROJECT_DIR << " right?";
+  EXPECT_TRUE(hits.empty()) << "a file of src/ or lib/ reaches for a contact store: " << (hits.empty() ? "-" : hits[0]);
+
+  // And the identity is read from the one place, which is the file the companion firmware keeps
+  // it in - so a board flashed over that firmware is the node it was, whatever else is stored.
+  const std::string main = readFile(root / "src/main.cpp");
+  EXPECT_NE(main.find("IdentityStore identity_store(SPIFFS, \"/identity\")"), std::string::npos);
 }
 
 int main(int argc, char** argv) {
