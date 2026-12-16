@@ -503,6 +503,15 @@ size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
   w.key("transactions");
   w.integer(r.transactions);
   if (r.data != nullptr && r.data[0] != '\0') {
+    // **The data may live in `out` itself** (task p1.32-93): JobRunner::Scratch keeps it in the
+    // tail of the same body, so that a V3 does not hold 8 192 bytes twice. `JsonWriter::raw`
+    // copies one byte at a time from front to back, which reads the data unharmed as long as the
+    // writer's own position is still behind it - and `kJobResultPrefixCap` is the bound that
+    // keeps it behind. An envelope that ran past the data all the same would copy bytes it had
+    // already written over, so the result is refused whole instead: a result that did not fit is
+    // a case every caller already handles, and a result quietly made of its own first half is
+    // not.
+    if (r.data > out && r.data < out + cap && w.length() >= static_cast<size_t>(r.data - out)) return 0;
     w.key("data");
     w.raw(r.data);
   }

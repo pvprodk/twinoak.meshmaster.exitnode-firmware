@@ -22,16 +22,16 @@
   ],
   "boards": {
     "heltec_v3": {
-      "measured": "task p1.32-93's first commit: the four reply bodies of AgentClient.cpp share one",
-      "total": 213140,
+      "measured": "task p1.32-93: the result's data moved into the tail of the body",
+      "total": 204948,
       "sections": {
         ".dram0.data": 74028,
-        ".dram0.bss": 139112,
+        ".dram0.bss": 130920,
         ".noinit": 0
       },
       "fill": 322,
       "archives": {
-        "src/main.cpp": 136431,
+        "src/main.cpp": 128239,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 8464,
@@ -107,7 +107,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 66640,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
@@ -144,16 +144,16 @@
       }
     },
     "heltec_v4": {
-      "measured": "task p1.32-93's first commit: the four reply bodies of AgentClient.cpp share one",
-      "total": 212996,
+      "measured": "task p1.32-93: the result's data moved into the tail of the body",
+      "total": 204804,
       "sections": {
         ".dram0.data": 73804,
-        ".dram0.bss": 139192,
+        ".dram0.bss": 131000,
         ".noinit": 0
       },
       "fill": 345,
       "archives": {
-        "src/main.cpp": 136431,
+        "src/main.cpp": 128239,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 8464,
@@ -228,7 +228,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 66640,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,
@@ -265,16 +265,16 @@
       }
     },
     "thinknode_m7": {
-      "measured": "task p1.32-93's first commit: the four reply bodies of AgentClient.cpp share one",
-      "total": 210644,
+      "measured": "task p1.32-93: the result's data moved into the tail of the body",
+      "total": 202452,
       "sections": {
         ".dram0.data": 73252,
-        ".dram0.bss": 137392,
+        ".dram0.bss": 129200,
         ".noinit": 0
       },
       "fill": 321,
       "archives": {
-        "src/main.cpp": 136494,
+        "src/main.cpp": 128302,
         "libagent-core.a": 17989,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 8464,
@@ -347,7 +347,7 @@
         "src/net/Clock.cpp": 1
       },
       "symbols": {
-        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 66640,
+        "src/main.cpp:_ZN12_GLOBAL__N_14jobsE": 58448,
         "src/main.cpp:_ZN12_GLOBAL__N_18observerE": 27928,
         "libagent-core.a:_ZN2mm12_GLOBAL__N_111g_batchJsonE": 8192,
         "src/main.cpp:_ZN12_GLOBAL__N_15agentE": 7920,

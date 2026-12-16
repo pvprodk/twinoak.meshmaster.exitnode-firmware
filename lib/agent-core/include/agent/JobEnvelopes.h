@@ -370,6 +370,23 @@ struct JobReport {
 extern const char kFailedAtLogin[];    // no login was answered: silence to the password, or a refusal
 extern const char kFailedAtRequest[];  // a login was answered and the request after it was not
 
+// **The longest envelope this writes before the result's `data`** (task p1.32-93), which is what
+// lets a caller keep the data *inside* `out` - JobRunner::Scratch does, in its tail, and a V3 has
+// 8 192 bytes back for it. The sum, over the bounds the runner's own report is made of:
+//
+//   `{"clientId":"..."`           a client id is `<job id>-<24 hex>` in a 48-byte buffer:  49 + 13
+//   `,"outcome":"..."`            the longest of the five outcome words:                   11 + 14
+//   `,"startedAt":"...."`         `formatUtc` into a 24-byte buffer:                       23 + 15
+//   `,"finishedAt":"...."`        the same:                                                23 + 16
+//   `,"pathUsed":[...]`           kMaxClaimPathHops hops, each a 7-character hex in quotes: 80 + 13
+//   `,"hops":n,"rttMs":n`         two integers:                                             22 + 17
+//   `,"transactions":n`           one more:                                                 11 + 17
+//   `,"data":`                                                                                   8
+//
+// which is 332, and 512 is that with room left over. `writeJobResult` refuses whole, rather than
+// reading bytes it has written over, if a caller's envelope ever runs past the data all the same.
+constexpr size_t kJobResultPrefixCap = 512;
+
 size_t writeJobResult(const JobReport& r, char* out, size_t cap);
 
 // ---------------------------------------------------------------------------------------------
