@@ -24,11 +24,14 @@
 // many handshakes for how many calls - which `status` prints.
 //
 // **And since task p1.32-94, the board's turn at a handshake.** On a board without PSRAM a
-// broker slot's handshake and the uplink's must not meet in the internal heap, so a call that
-// has to open a connection waits for a slot's handshake to end - fifteen seconds at most, and
-// then it goes, because the uplink is never the one to lose (`takeTurnsWith`,
-// src/platform/Handshakes.h). A call that reuses what is kept waits for nothing: there is no
-// handshake in it. A policy given no turn is the policy of task p1.8-30 exactly.
+// broker slot's handshake and the uplink's must not meet in the internal heap, so a call waits
+// for a slot's handshake to end - fifteen seconds at most, and then it goes, because the uplink
+// is never the one to lose (`takeTurnsWith`, src/platform/Handshakes.h). **Since task p1.31-95
+// every call waits, not only one that has to open a connection**: a call over the kept connection
+// makes no handshake of its own, but it takes 6 000 to 9 000 bytes while it runs, and one of
+// those inside a slot's handshake is where Risskov's 2 740 bytes came from on 16 December. The
+// wait is one rule at the top of `call()` and the ordinary call - no slot in a handshake - pays
+// one comparison for it. A policy given no turn is the policy of task p1.8-30 exactly.
 //
 // Host-portable: no Arduino, no socket, nothing of the board. The native build compiles it
 // (platformio.ini, [env:native] build_src_filter), like observer/Connection.cpp before it.

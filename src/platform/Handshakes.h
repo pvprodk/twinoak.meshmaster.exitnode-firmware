@@ -18,8 +18,12 @@
 //                 **client** (src/net/MqttClient.cpp), because the handshake ends on the
 //                 client's own task and the loop task only hears about it a pass later. A turn
 //                 released by the state machine would be released too late to be worth taking.
-//   the uplink    marks its call, and, when that call has to open a connection, waits for a
-//                 slot's handshake to end: `kHandshakeWaitMs` at most, and then it goes anyway.
+//   the uplink    marks its call and then waits for a slot's handshake to end before it begins:
+//                 `kHandshakeWaitMs` at most, and then it goes anyway. **Every call waits**
+//                 (task p1.31-95), not only one that has to open a connection: a call over the
+//                 kept connection makes no handshake of its own but still takes 6 000 to 9 000
+//                 bytes while it runs, and one of those *inside* a slot's handshake is where
+//                 Risskov's 2 740 free bytes came from on 16 December.
 //                 **The uplink is never the one to lose** (README's rails: the radio first, then
 //                 the MeshMaster uplink, then the observer), so the wait is bounded and the call
 //                 is made whatever the answer.
@@ -47,8 +51,8 @@
 namespace mm {
 namespace platform {
 
-// How long an uplink call that has to open a connection waits for a slot's handshake to end
-// before it makes its own anyway. Fifteen seconds is the task's figure and it is an upper
+// How long an uplink call waits for a slot's handshake to end before it goes anyway (every call,
+// since task p1.31-95). Fifteen seconds is the task's figure and it is an upper
 // bound, not a delay: a slot's handshake against a broker takes a second or two, and the
 // observer's own kConnectTimeoutMs gives up on one at sixty. What the fifteen buy is the
 // ordinary case - a slot a second from `connected` - without ever letting a slot that is stuck
@@ -83,9 +87,11 @@ class HandshakeTurn {
   void callEnded() { inCall_ = false; }
   bool callInFlight() const { return inCall_; }
 
-  // This call has to open a connection: wait for a slot's handshake to end, `kHandshakeWaitMs`
-  // at most, and then go whatever the answer. Returns how long it waited - 0 when no slot held
-  // the turn, which is the ordinary case and costs nothing.
+  // Wait for a slot's handshake to end before this call goes: `kHandshakeWaitMs` at most, and
+  // then go whatever the answer. **Every call of the uplink waits here** (task p1.31-95) - the
+  // ones that open a connection and the ones that reuse what is kept, because both of them take
+  // heap and a slot's handshake has none to spare. Returns how long it waited - 0 when no slot
+  // held the turn, which is the ordinary case and costs one comparison.
   uint32_t awaitSlot();
 
   // ---- a broker slot, on the loop task and on its client's ---------------------------------

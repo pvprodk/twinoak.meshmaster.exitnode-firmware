@@ -235,6 +235,17 @@ using ReportLine = void (*)(void* ctx, LogLevel level, const char* line);
 // the gate of task p1.8-31 exactly. A slot the second condition refuses waits with the three
 // figures in its reason and looks again every kHeapRecheckMs, as it always has.
 //
+// **That second condition leaves no room for a call of the uplink, and since task p1.31-95 it
+// does not have to**: no call runs inside a slot's handshake any more. Task 94 made only a call
+// that had to open a connection wait for the turn, and a call over the kept connection - 6 000 to
+// 9 000 bytes while it runs - could still land in the middle of a handshake the gate had let
+// through with nothing to spare, which is Risskov's 2 740 free bytes of 16 December. Now every
+// call waits (src/agent/KeepAlive.cpp, CallInFlight), so the handshake has the heap to itself and
+// the sum is left exactly as it was. **The one exception** is a call that waited the whole
+// `kHandshakeWaitMs` and went anyway - a slot whose handshake has not ended in fifteen seconds,
+// which is a stuck handshake and not an ordinary one. `get mqtt.status`'s `turns` line counts
+// those as *went anyway*, and a figure above zero there is the one to send back.
+//
 // After a slot is open the gate keeps watching: every uplink call's lowest free heap is read,
 // and one under kHeapFloorBytes closes the highest slot for kHeapYieldMs, counted as *gave way*.
 //
