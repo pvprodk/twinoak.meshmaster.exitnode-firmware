@@ -65,6 +65,28 @@ bool cliLineTakesPrefix(const char* command) {
   return !fillsTheReplyWindow(command);
 }
 
+bool cliSilenceIsTheAnswer(const char* command, const char* ownKeyHex) {
+  if (command == nullptr) return false;
+  const char* line = command;
+  while (*line == ' ') line++;  // handleCommand skips the indent before it reads anything
+  // `reboot` is memcmp(command, "reboot", 6) there, so anything that begins with it reboots.
+  if (std::strncmp(line, "reboot", 6) == 0) return true;
+  // `region load` and nothing else of the region commands: `region save` answers OK, `region` and
+  // `region default` answer a listing, and `region put` answers OK.
+  if (std::strcmp(line, "region load") == 0) return true;
+  if (ownKeyHex == nullptr || ownKeyHex[0] == '\0') return false;
+  if (std::strncmp(line, "setperm ", 8) != 0) return false;
+  const char* key = line + 8;
+  size_t i = 0;
+  for (; ownKeyHex[i] != '\0'; i++) {
+    const char a = fold(key[i]);
+    const char b = fold(ownKeyHex[i]);
+    if (a != b) return false;
+  }
+  // The key is the whole of the first word: `setperm <key> <level>`.
+  return key[i] == ' ' || key[i] == '\0';
+}
+
 const char* cliReplyBehindPrefix(const char* reply, const char* prefix) {
   if (reply == nullptr) return nullptr;
   if (prefix == nullptr || prefix[0] == '\0') return reply;

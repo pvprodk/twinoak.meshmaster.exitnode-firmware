@@ -323,6 +323,11 @@ bool JobRunner::awaitLoginReply(const ClaimedJob& job, Context& ctx, const char*
       // This reply, and nothing else that arrived in this wait, is the login's: so these four
       // bytes, and no others, are the repeater's own clock (meshmaster.dk's task p4.37-210).
       noteRepeaterClock(job, ctx, what, reply.tag);
+      // **This repeater has answered something of this job's**, at whatever tier the login was
+      // answered: it is what makes a silence to a console line afterwards worth the line that ends
+      // a region load, rather than three transactions into the silence of a board off the air
+      // (task p1.33-96).
+      ctx.heardFromTheRepeater = true;
       return true;
     }
     if (ours) {
@@ -694,6 +699,7 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
       char came[80];
       noteReplyRoute(ctx, shape, came, sizeof came);
       flood_.answered();
+      ctx.heardFromTheRepeater = true;  // task p1.33-96, as an answered login is
       ctx.hasRtt = true;
       ctx.rttMs = static_cast<int>(millis() - started);
       g_log.add("%s try %d: ok (%s, %lu ms)", what, attempt, came, static_cast<unsigned long>(ctx.rttMs));
@@ -741,7 +747,7 @@ Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what
 void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* command, bool escape) {
   g_cliPrefix[0] = '\0';
   // An escape line ends a mode the repeater is in, and `handleCommand` answers it **before** it
-  // reads a prefix (the region loader's branch returns at MyMesh.cpp:1231): the region
+  // reads a prefix (the region loader's branch returns at MyMesh.cpp:1366): the region
   // terminator is one space, which `cliLineTakesPrefix` would refuse anyway, and any other line
   // the server marks as one is refused here for the same reason.
   if (escape || !cliLineTakesPrefix(command)) return;
@@ -796,30 +802,129 @@ bool JobRunner::awaitCliReply(const ClaimedJob& job, const char* what, int attem
   return false;
 }
 
+// ------------------------------------------------------------------ a region load is closed
+//
+// **A repeater in region-load mode reads every console line as a region name and answers none**
+// (task p1.33-96; meshmaster.dk's task p4.64-294, and agent/ConfigApply.h carries the contract and
+// the reading of `MyMesh::handleCommand`). One blank line ends the mode and is answered
+// `OK - loaded N regions`; outside the mode the firmware answers that same line like any unknown
+// command, so the line is safe to send at any time and **its answer says which it was**.
+//
+// Ebeltoft answered no console line between 29 November and 17 December 2026 for want of it: an
+// apply of its regions ended *applied 0 of 1*, the blank line that ends a load went out once and
+// was lost, and 60 console lines after it were read as region names. The line now goes out until
+// it is answered, three times at most, in three places - the apply's two (ConfigApply.cpp) and
+// `openTheConsole` below, which is where a claim's ask and the check after a silence live.
+
+void JobRunner::closeRegionLoad(const ClaimedJob& job, Context& ctx, const char* why) {
+  // The tries and the waits between them are one flooded transaction's retries
+  // (agent/FloodScope.h): nestable, so each try's own transaction nests inside this one and three
+  // tries do not read as three floods nobody answered.
+  const FloodTransaction transaction(flood_);
+  for (int attempt = 1; attempt <= kRegionLoadMaxTries; attempt++) {
+    // Each try is a transaction with a sender timestamp of its own - an equal one is a retry the
+    // repeater runs nothing for - with no prefix (`nextCliPrefix` gives an escape line none, and
+    // `handleCommand` answers this line before it reads one) and past the lease, because until the
+    // line arrives that console answers nothing at all.
+    const Outcome sent = cliLine(job, ctx, "the line that ends a region load", kRegionLoadTerminator, false, nullptr,
+                                 false, /*escape=*/true);
+    if (sent != Outcome::Ok) continue;  // a try that taught nothing: the next one goes out
+    trimInPlace(g_cliReply);
+    bool hasCount = false;
+    int count = 0;
+    // **No byte of the reply is printed**: this line carries no prefix, so a late reply to the
+    // line before it is what `awaitCliReply` hands back - and in a `password.set` that could be
+    // the echo of the password line. The count is parsed and the count is what the log says.
+    if (regionLoadClosedBy(g_cliReply, hasCount, count)) {
+      ctx.regionLoad.closed(attempt, hasCount, count);
+      if (hasCount) {
+        g_log.add("a region load was open here and is now closed (%s): answered at try %d, %d region(s) loaded "
+                  "(task p1.33-96)",
+                  why, attempt, count);
+      } else {
+        g_log.add("a region load was open here and is now closed (%s): answered at try %d (task p1.33-96)", why,
+                  attempt);
+      }
+      LOG_W("jobs: job %lld: a region load was open on this repeater and is now closed at try %d", job.id, attempt);
+      return;
+    }
+    ctx.regionLoad.none(attempt);
+    g_log.add("no region load is open here (%s), answered at try %d (task p1.33-96)", why, attempt);
+    return;
+  }
+  ctx.regionLoad.unanswered();
+  g_log.add("the line that ends a region load (%s) was sent %d times and answered none of them: this repeater reads "
+            "every console line as a region name, so nothing more is sent to its console (task p1.33-96)",
+            why, kRegionLoadMaxTries);
+  LOG_W("jobs: job %lld: the line that ends a region load was not answered in %d tries: nothing more is sent to this "
+        "console",
+        job.id, kRegionLoadMaxTries);
+}
+
+Outcome JobRunner::openTheConsole(const ClaimedJob& job, Context& ctx) {
+  if (!ctx.closeAsked && job.closeRegionLoad) {
+    ctx.closeAsked = true;
+    closeRegionLoad(job, ctx, "the claim says one may be open");
+  }
+  // Nothing is said here: the line that ends a load is what found this console gone, and its own
+  // sentence is already in this job's log - which is 1 024 bytes and has a restore to fit in.
+  if (!ctx.regionLoad.consoleIsGone()) return Outcome::Ok;
+  return Outcome::Unreachable;
+}
+
+bool JobRunner::readAsARegion(const ClaimedJob& job, Context& ctx, const char* command) {
+  // A repeater nothing of this job has answered is a repeater off the air, and the line would be
+  // three transactions into the same silence. A line whose silence **is** the answer earns none
+  // either (agent/CliReplies.h): `reboot`, `region load` typed at the console, and the one line
+  // this board cannot ask twice.
+  if (ctx.silenceChecked || !ctx.heardFromTheRepeater || ctx.regionLoad.consoleIsGone()) return false;
+  if (cliSilenceIsTheAnswer(command, publicKey_)) return false;
+  ctx.silenceChecked = true;
+  closeRegionLoad(job, ctx, "a console line of this job went unanswered");
+  return ctx.regionLoad.wasOpen();
+}
+
 Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what, const char* command, bool retry,
                            uint32_t* timestampUsed, bool sensitive, bool escape) {
   g_cliReply[0] = '\0';
+  // **The region-load gate** (task p1.33-96), in the one place every console line of every handler
+  // passes through: the line that ends a load first where the claim asked for one, and nothing at
+  // all once this console reads every line as a region name. The closing line itself is `escape`
+  // and is not gated by itself.
+  if (!escape) {
+    const Outcome open = openTheConsole(job, ctx);
+    if (open != Outcome::Ok) return open;
+  }
   // Each attempt is its own sender timestamp, strictly above the last: the mesh draws it from the
   // one series every tag and every line of this board come from and hands it back (IMesh::sendCli,
   // task p1.5-15), because the repeater answers an equal one with nothing and runs nothing, and
   // drops a lower one. A CLI reply carries no tag, so the timestamp stands in for one here - and
   // the prefix, which the repeater reflects, stands in for one on the way back (task p1.10-49).
-  const Outcome got = exchange(
-      job, ctx, what, retry, true,
-      [&](uint32_t& tag) {
-        // A fresh prefix per attempt, so a late reply to try 1 is not the answer to try 2 of a
-        // line that is not safe to run twice.
-        nextCliPrefix(job, ctx, command, escape);
-        const char* line = command;
-        if (g_cliPrefix[0] != '\0') {
-          std::snprintf(g_line, sizeof g_line, "%s%s", g_cliPrefix, command);
-          line = g_line;
-        }
-        const SendResult sent = mesh_->sendCli(line, sensitive, tag);
-        if (timestampUsed != nullptr) *timestampUsed = tag;
-        return sent;
-      },
-      escape);
+  const auto send = [&](uint32_t& tag) {
+    // A fresh prefix per attempt, so a late reply to try 1 is not the answer to try 2 of a
+    // line that is not safe to run twice.
+    nextCliPrefix(job, ctx, command, escape);
+    const char* line = command;
+    if (g_cliPrefix[0] != '\0') {
+      std::snprintf(g_line, sizeof g_line, "%s%s", g_cliPrefix, command);
+      line = g_line;
+    }
+    const SendResult sent = mesh_->sendCli(line, sensitive, tag);
+    if (timestampUsed != nullptr) *timestampUsed = tag;
+    return sent;
+  };
+  Outcome got = exchange(job, ctx, what, retry, true, send, escape);
+  // **A line nobody answered may have been read as a region name** (task p1.33-96): in a job this
+  // repeater has answered, the line that ends a region load goes out once to find out - and a load
+  // that really was open earns this line one more send, because a line read as a region did not
+  // run. `readAsARegion` is once a job, whatever happens after it.
+  if (!escape && got == Outcome::Unreachable && readAsARegion(job, ctx, command)) {
+    char again[kMaxCliCommandLen + 96];
+    std::snprintf(again, sizeof again, "%s (again: a region load was open, so the line was read as a region name and "
+                                       "did not run)",
+                  what);
+    got = exchange(job, ctx, again, retry, true, send, escape);
+  }
   // `g_line` carried the bytes of a `password` or `set guest.password` line, as `g_secretLine`
   // did: gone the moment the exchange is over, and under the same rule.
   if (sensitive) wipeBytes(g_line, sizeof g_line);
@@ -919,6 +1024,15 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
 JobRunner::OwnEntryWrite JobRunner::writeOwnEntry(const ClaimedJob& job, Context& ctx, const char* command, int level,
                                                   const char* what) {
   OwnEntryWrite wrote;
+  // **Nothing goes to a console that reads every line as a region name** (task p1.33-96), and that
+  // includes the one line this board cannot ask twice: the line would never leave here, so the
+  // entry is untouched, `wentOut` stays false and no blank login is spent checking a line nobody
+  // sent. `cliLine`'s own gate would answer the same way; this is here so that the result says
+  // *untouched* rather than *sent and unconfirmed*.
+  if (ctx.regionLoad.consoleIsGone()) {
+    wrote.sent = Outcome::Unreachable;
+    return wrote;
+  }
   // The rounds and the checks between them are one flooded transaction's retries
   // (agent/FloodScope.h): nestable, so each line's own transaction nests inside this one.
   const FloodTransaction transaction(flood_);
@@ -1041,6 +1155,20 @@ int JobRunner::restoreAcl(const ClaimedJob& job, Context& ctx, Outcome outcome) 
     g_log.add("no removal over the local door: a unit logs in to its own repeater as the repeater it is, so taking "
               "that key off would be the repeater forgetting itself (task p1.10-50)");
     return -1;
+  }
+  // **And nothing at all to a console that is gone** (task p1.33-96): the restore is a console
+  // line like any other, and three tries of the line that ends a region load went unanswered. The
+  // session is dropped, and the next login from this key - a blank login answered admin - puts the
+  // entry back on that job's account (the third rule of §7), which is what the `unreachable`
+  // branch below says too.
+  if (ctx.regionLoad.consoleIsGone()) {
+    ctx.aclRestoreDone = true;
+    g_log.add("the %s is not sent: nothing more goes to a console that reads every line as a region name; the "
+              "session is dropped, and the next login from this key is what puts the entry right (task p1.33-96)",
+              removal ? "removal" : "restore");
+    sessions_.invalidate(job.repeaterKey);
+    ctx.hasSession = false;
+    return 0;
   }
   ctx.aclRestoreDone = true;
   const char* granted = permissionName(static_cast<uint8_t>(job.aclLevel));
@@ -1919,13 +2047,22 @@ Outcome JobRunner::runConfigApply(const ClaimedJob& job, Context& ctx, size_t& d
   }
   const Outcome session = adminSession(job, ctx);
   if (session != Outcome::Ok) return session;
+  // **The claim's ask, before any of the plan is on the air** (task p1.33-96): an apply's first
+  // console line is `region load` itself, which the firmware answers with nothing and which is
+  // therefore pushed without waiting - the one console line of this firmware that does not pass
+  // through `cliLine` and its gate. Nothing of the plan is sent to a console that is gone.
+  if (openTheConsole(job, ctx) != Outcome::Ok) return Outcome::Unreachable;
 
   g_log.add("apply plan %s: %d command(s), single attempt, stop at the first refusal or silence",
             job.apply.planHash[0] != '\0' ? job.apply.planHash : "(no hash)", job.apply.commandCount);
   ApplyOnTheAir air(*this, job, ctx);
   const ApplyRun run = mm::runConfigApply(job.apply, air, g_applyOutcome, g_snapshot);
+  // What the engine's own closing line came to is this job's (task p1.33-96): the apply is the
+  // later evidence about this console, so it wins over anything the claim's ask found before it.
+  if (g_applyOutcome.regionLoad.has) ctx.regionLoad = g_applyOutcome.regionLoad;
   dataLen = writeConfigApplyResult(job.apply, g_applyOutcome, g_snapshot, g_data, kDataCap);
   if (dataLen == 0) return Outcome::Failed;
+  if (run == ApplyRun::Unreachable) return Outcome::Unreachable;
   if (run == ApplyRun::Timeout) return Outcome::Timeout;
   return run == ApplyRun::Ok ? Outcome::Ok : Outcome::Failed;
 }
@@ -2643,6 +2780,10 @@ void JobRunner::runClaimed(int i) {
   report.hasClock = ctx.hasRepeaterClock;
   report.repeaterClockS = ctx.repeaterClockS;
   report.agentClockS = ctx.agentClockS;
+  // **What the line that ends a region load came to**, whenever one went out at all (task
+  // p1.33-96): the server reads it as the mark on this repeater - set, cleared, or left where it
+  // is - and as whether its regions have to be read again.
+  report.regionLoad = ctx.regionLoad;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
         failedAt == nullptr ? "" : ", failed at the ", failedAt == nullptr ? "" : failedAt);

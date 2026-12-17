@@ -334,6 +334,12 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
       copyText(credential["candidate"].as<const char*>(), job.credentialCandidate, sizeof job.credentialCandidate);
     }
 
+    // **A region load may be open on this repeater** (task p1.33-96): `true` or absent, never
+    // `false`, and read for every type - a job that sends no console line ignores it by sending
+    // none. A claim from a server that has never heard of the member says nothing, and nothing is
+    // false, which is what every claim said before meshmaster.dk's task p4.64-294.
+    job.closeRegionLoad = j["closeRegionLoad"] | false;
+
     // The payload, for the two types whose payload says something. Anything else - `{}` for
     // the reads, a record this firmware does not know - is read by nobody.
     JsonObjectConst payload = j["payload"];
@@ -539,6 +545,23 @@ size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
     w.integer(r.repeaterClockS);
     w.key("agentClockS");
     w.integer(r.agentClockS);
+  }
+  // **What the line that ends a region load came to**, last of all (task p1.33-96): `state`,
+  // `tries`, and `regions` only where a load really was open. Absent is *no such line was sent*,
+  // which is every job that sends no console line, every repeater nothing is suspected of, and
+  // every apply whose own load ended at the first try.
+  if (r.regionLoad.has) {
+    w.key("regionLoad");
+    w.beginObject();
+    w.key("state");
+    w.string(regionLoadStateName(r.regionLoad.state));
+    w.key("tries");
+    w.integer(r.regionLoad.tries);
+    if (r.regionLoad.hasRegions) {
+      w.key("regions");
+      w.integer(r.regionLoad.regions);
+    }
+    w.endObject();
   }
   w.endObject();
   return w.overflowed() ? 0 : w.length();

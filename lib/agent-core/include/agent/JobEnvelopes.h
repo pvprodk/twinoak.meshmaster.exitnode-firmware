@@ -103,6 +103,14 @@ struct ClaimedJob {
   // one a password.set sets: a fixed buffer, wiped when the job ends.
   JobCredential credential;
 
+  // **A region load may be open on this repeater** (task p1.33-96; meshmaster.dk's task
+  // p4.64-294), beside the credential on the wire: `true` or absent, never `false`. It is the
+  // server saying so - the repeater carries its mark, or somebody ticked *Close a region load
+  // first* on the console form - and what it asks for is the line that ends a load before this
+  // job's **first console line**, after its login where it has one. On a job that sends no console
+  // line it is ignored, which here is nothing to do: such a job reaches `cliLine` never.
+  bool closeRegionLoad = false;
+
   // `credential.candidate` (task p4-55): `new` or `old` when the material is one of the two
   // candidates of an unverified credential. The job then logs in afresh whatever the cache
   // holds, because the server reads its outcome as the verdict on exactly this material. A
@@ -363,6 +371,13 @@ struct JobReport {
   bool hasClock = false;
   uint32_t repeaterClockS = 0;
   uint32_t agentClockS = 0;
+
+  // **What the line that ends a region load came to** (task p1.33-96; meshmaster.dk's task
+  // p4.64-294), last of all as `JobResultReport`'s own parameter order has it. Written whenever
+  // that line was sent, **except** by an apply whose own load ended `OK - loaded` at the first
+  // try, and absent from every other result and from every result of an exit node built before
+  // this. agent/ConfigApply.h is the contract and the reading of the firmware.
+  RegionLoadReport regionLoad;
 };
 
 // The two words `JobReport::failedAt` may carry (the server's `JobFailedAt`). Static strings, so

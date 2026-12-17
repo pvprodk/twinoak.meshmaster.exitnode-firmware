@@ -33,7 +33,44 @@ disagree.
 
 ## v0.7.16
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.16** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.15 did.
+
+And **two envelope members, additive, and one behaviour that is not**
+(task p1.33-96):
+
+- **`ClaimedJob::closeRegionLoad` and `JobReport::regionLoad`** — a repeater
+  whose console is in `region load` reads **every** line it hears as a region
+  name and answers none of them, and one blank line ends the mode
+  ([`docs/library.md`](docs/library.md) §3.10). This library read that silence as
+  a repeater off the air. It now sends that blank line in three places: where a
+  `config.apply`'s own sequence always sent it, before a job's first console line
+  when the claim's new `closeRegionLoad` says a load may be open, and once after
+  a console line went unanswered in a job the repeater otherwise answered. Up to
+  three tries, each a transaction of its own with its own sender timestamp and
+  sent whatever the lease says. The result's new `regionLoad`
+  (`mm::RegionLoadReport` — `state` of `closed`, `none` or `unanswered`, `tries`,
+  and `regions` where a load really was open) says what the line came to, and
+  `unanswered` means nothing more is sent to that console at all, the ACL restore
+  included. **Both members are left out of the wire when there is nothing to
+  say**, so a consumer that neither sets nor reads them posts and parses the
+  bytes it posted and parsed before (`test/test_envelopes`,
+  `test/test_contract_fixtures`), and nothing of its tree stops compiling: both
+  are new members at the end of their struct with a default.
+- **What does change is the air.** A console line that goes unanswered in a job
+  this repeater has answered now costs **one** line more — the blank one, once a
+  job — and a load that really was open costs the unanswered line one more send
+  after it. Three lines of this repeater's own console are exempt because their
+  silence *is* their answer (`mm::cliSilenceIsTheAnswer` in
+  `agent/CliReplies.h`): `reboot`, `region load`, and `setperm <own key>`. The
+  new symbols are that one and, in `agent/ConfigApply.h`, `mm::RegionLoadState`,
+  `mm::RegionLoadReport`, `mm::kRegionLoadMaxTries`, `mm::regionLoadClosedBy` and
+  `mm::regionLoadStateName`. **One existing enum grew**: `mm::ApplyRun` has a
+  fourth enumerator, `Unreachable`, for an apply whose console went that way - so
+  a `switch` over it in your own tree that covers every case has one more to
+  cover, and `-Wswitch` will say so.
 
 ## v0.7.15
 

@@ -52,10 +52,13 @@ std::string fixture(const std::string& name) {
   return text;
 }
 
-// A repeater on a script: the reply to a line, or one of three silences.
+// A repeater on a script: the reply to a line, or one of three silences. `eatFirst` is how many
+// of the first sends of that line go unanswered before the rest - the line that ends a region load
+// is sent until it is answered, so what it does on try 2 and try 3 is the whole of task p1.33-96.
 struct Scripted {
   enum class Kind { Answer, Eat, RefuseToBuild, LeaseOut } kind = Kind::Answer;
   std::string reply;
+  int eatFirst = 0;
 };
 
 struct SentLine {
@@ -80,7 +83,11 @@ class FakeRepeater : public mm::ApplyExchange {
   std::vector<std::string> logged;
   std::map<std::string, Scripted> script;
 
-  void answer(const std::string& line, const std::string& reply) { script[line] = {Scripted::Kind::Answer, reply}; }
+  void answer(const std::string& line, const std::string& reply) { script[line] = {Scripted::Kind::Answer, reply, 0}; }
+  // Silent for the first `silences` sends of that line, and then this reply.
+  void answerAfter(const std::string& line, int silences, const std::string& reply) {
+    script[line] = {Scripted::Kind::Answer, reply, silences};
+  }
   void eat(const std::string& line) { script[line] = {Scripted::Kind::Eat, ""}; }
   void refuseToBuild(const std::string& line) { script[line] = {Scripted::Kind::RefuseToBuild, ""}; }
   void leaseOutAt(const std::string& line) { script[line] = {Scripted::Kind::LeaseOut, ""}; }
@@ -89,6 +96,10 @@ class FakeRepeater : public mm::ApplyExchange {
     sent.push_back({s.what, s.line, s.timestamp, s.awaitReply, s.retry, s.escape});
     reply[0] = '\0';
     const auto it = script.find(s.line);
+    if (it != script.end() && it->second.eatFirst > 0) {
+      it->second.eatFirst--;
+      return s.awaitReply ? Sent::NoReply : Sent::Answered;
+    }
     if (it == script.end()) {
       // A `get` of a key nobody scripted answers `> ?`; anything else is `OK`.
       if (!s.awaitReply) return Sent::Answered;
@@ -304,6 +315,11 @@ TEST(ConfigApply, TheRegionSequenceIsOneEntryWithEveryReplyItGotAndItsSilentLine
   for (size_t i = 1; i < r.sent.size(); i++) {
     EXPECT_GT(r.sent[i].timestamp, r.sent[i - 1].timestamp) << "line " << i << ": " << r.sent[i].line;
   }
+  // **And it says nothing at all about a region load** (task p1.33-96): the blank line was
+  // answered `OK - loaded` at the first try, which is the sequence working, and nothing about the
+  // sequence working is news to the server.
+  EXPECT_FALSE(out.regionLoad.has);
+  EXPECT_EQ(r.timesSent(" "), 1);
 }
 
 // A region sequence that dies part-way still sends the blank line that ends the load - until it
@@ -337,6 +353,170 @@ TEST(ConfigApply, TheRegionSequenceSendsTheTerminatorAfterAFailureAndNothingElse
   // The re-read: a not-sent entry was never touched, so only the plain key and ver.
   EXPECT_EQ(r.timesSent("region"), 0) << "regions was not sent, so it is not read back";
   EXPECT_EQ(out.sent(), 1);
+  // **Here the member is news** (task p1.33-96), and there is no first-try exception: the load
+  // this closed is one this very job opened, and the server reads `closed` as *read the regions
+  // again*. The count is the one the repeater named.
+  ASSERT_TRUE(out.regionLoad.has);
+  EXPECT_EQ(out.regionLoad.state, mm::RegionLoadState::Closed);
+  EXPECT_EQ(out.regionLoad.tries, 1);
+  EXPECT_TRUE(out.regionLoad.hasRegions);
+  EXPECT_EQ(out.regionLoad.regions, 1);
+}
+
+// ---------------------------------------------------- the line that ends a load (task p1.33-96)
+
+// Ebeltoft's fault, the other way round: the closing line is answered at the **third** try, and
+// the apply ends exactly as one answered at the first does - the entry's own reply is the count
+// line, every later line of the entry runs, and the re-read is made. What differs is the result's
+// `regionLoad`, which says the load took three tries to close.
+TEST(ConfigApply, AnApplyWhoseClosingLineIsAnsweredAtTheThirdTryEndsAsOneAnsweredAtTheFirst) {
+  FakeRepeater r;
+  r.answer("set advert.interval 120", "OK");
+  r.answerAfter(" ", 2, "OK - loaded 2 regions");
+  r.answer("region home dk", " home is now dk");
+  r.answer("region default dk", " default scope is now dk");
+  r.answer("region save", "OK");
+  r.answer("set repeat off", "OK - repeat is now OFF");
+  r.answer("get advert.interval", "> 120");
+  r.answer("get repeat", "> off");
+  r.answer("ver", "v1.17.1");
+  mm::ConfigApplyOutcome out;
+  mm::ConfigSnapshot reRead;
+
+  const mm::ApplyRun run = mm::runConfigApply(withRegions(), r, out, reRead);
+
+  EXPECT_EQ(run, mm::ApplyRun::Ok);
+  EXPECT_EQ(r.timesSent(" "), 3) << "sent until it was answered";
+  EXPECT_TRUE(out.allOk());
+  EXPECT_STREQ(out.commands[1].reply, "OK - loaded 2 regions | home is now dk | default scope is now dk | OK");
+  EXPECT_EQ(r.timesSent("region save"), 1) << "the entry goes on from where the load ended";
+  EXPECT_EQ(r.timesSent("ver"), 1) << "and the re-read is made";
+  ASSERT_TRUE(out.regionLoad.has);
+  EXPECT_EQ(out.regionLoad.state, mm::RegionLoadState::Closed);
+  EXPECT_EQ(out.regionLoad.tries, 3);
+  EXPECT_TRUE(out.regionLoad.hasRegions);
+  EXPECT_EQ(out.regionLoad.regions, 2);
+}
+
+// And the fault itself: no try is answered. The line goes out three times and no fourth, nothing
+// after it is sent - the rest of the entry, the commands behind it and the whole re-read - and the
+// apply is `unreachable` rather than `failed`, because what is wrong is the console and not the
+// plan.
+TEST(ConfigApply, AnApplyWhoseClosingLineIsNeverAnsweredSendsItThreeTimesAndSaysUnanswered) {
+  FakeRepeater r;
+  r.answer("set advert.interval 120", "OK");
+  r.eat(" ");
+  mm::ConfigApplyOutcome out;
+  mm::ConfigSnapshot reRead;
+
+  const mm::ApplyRun run = mm::runConfigApply(withRegions(), r, out, reRead);
+
+  EXPECT_EQ(run, mm::ApplyRun::Unreachable);
+  EXPECT_EQ(r.timesSent(" "), 3) << "three tries and no fourth";
+  EXPECT_EQ(r.lines(), (std::vector<std::string>{"set advert.interval 120", "region load", " eu F", "  dk F", " ", " ",
+                                                 " "}));
+  EXPECT_EQ(r.timesSent("region home dk"), 0) << "nothing more of the entry";
+  EXPECT_EQ(r.timesSent("set repeat off"), 0) << "nor the command behind it";
+  EXPECT_EQ(r.timesSent("get advert.interval"), 0) << "nor one line of the re-read";
+  EXPECT_EQ(r.timesSent("ver"), 0);
+  EXPECT_TRUE(out.reReadStopped);
+  EXPECT_EQ(out.commands[1].outcome, mm::CommandOutcome::NoReply);
+  EXPECT_EQ(out.commands[2].outcome, mm::CommandOutcome::NotSent);
+  ASSERT_TRUE(out.regionLoad.has);
+  EXPECT_EQ(out.regionLoad.state, mm::RegionLoadState::Unanswered);
+  EXPECT_EQ(out.regionLoad.tries, 3);
+  EXPECT_FALSE(out.regionLoad.hasRegions) << "there is no count where nothing answered";
+}
+
+// Each try is a transaction with a sender timestamp of its own, strictly above the last: a
+// timestamp equal to the one before it is a *retry* that `MyMesh::onPeerDataRecv` runs nothing for
+// and answers nothing to (MyMesh.cpp:843 and 870-874 at a2921870), so three tries that shared one would be
+// one try and two packets thrown away - which is the very silence being read here.
+TEST(ConfigApply, NoTwoTriesOfTheClosingLineShareASenderTimestamp) {
+  FakeRepeater r;
+  r.answer("set advert.interval 120", "OK");
+  r.answerAfter(" ", 2, "OK - loaded 2 regions");
+  r.answer("region home dk", " home is now dk");
+  r.answer("region default dk", " default scope is now dk");
+  r.answer("region save", "OK");
+  r.answer("set repeat off", "OK - repeat is now OFF");
+  r.answer("ver", "v1.17.1");
+  mm::ConfigApplyOutcome out;
+  mm::ConfigSnapshot reRead;
+
+  mm::runConfigApply(withRegions(), r, out, reRead);
+
+  std::vector<uint32_t> tries;
+  for (const SentLine& line : r.sent) {
+    if (line.line == " ") tries.push_back(line.timestamp);
+  }
+  ASSERT_EQ(tries.size(), 3u);
+  EXPECT_GT(tries[1], tries[0]);
+  EXPECT_GT(tries[2], tries[1]);
+  for (const SentLine& line : r.sent) {
+    if (line.line == " ") {
+      EXPECT_TRUE(line.escape) << "every try goes out past the lease";
+      EXPECT_FALSE(line.retry) << "and none of them is the bounded retry of a read";
+    }
+  }
+  // And the whole series is still strictly increasing with the three of them in it.
+  for (size_t i = 1; i < r.sent.size(); i++) {
+    EXPECT_GT(r.sent[i].timestamp, r.sent[i - 1].timestamp) << "line " << i << ": " << r.sent[i].line;
+  }
+}
+
+// What the closing line's answer says, read off the reply the way both ends read it.
+TEST(RegionLoad, TheAnswerSaysWhetherALoadWasOpenAndHowManyRegionsItLoaded) {
+  bool hasCount = false;
+  int count = 0;
+  EXPECT_TRUE(mm::regionLoadClosedBy("OK - loaded 7 regions", hasCount, count));
+  EXPECT_TRUE(hasCount);
+  EXPECT_EQ(count, 7);
+  EXPECT_TRUE(mm::regionLoadClosedBy("OK - loaded 0 regions", hasCount, count));
+  EXPECT_TRUE(hasCount);
+  EXPECT_EQ(count, 0);
+  // A firmware that words the rest of the line differently still says how many.
+  EXPECT_TRUE(mm::regionLoadClosedBy("OK - loaded 12", hasCount, count));
+  EXPECT_EQ(count, 12);
+  // And one that names no number at all is still a load that was open.
+  EXPECT_TRUE(mm::regionLoadClosedBy("OK - loaded regions", hasCount, count));
+  EXPECT_FALSE(hasCount);
+  // Everything else is "no load is open now", which is what the line is answered outside the mode.
+  EXPECT_FALSE(mm::regionLoadClosedBy("Unknown command", hasCount, count));
+  EXPECT_FALSE(mm::regionLoadClosedBy("OK", hasCount, count));
+  EXPECT_FALSE(mm::regionLoadClosedBy("", hasCount, count));
+  EXPECT_FALSE(mm::regionLoadClosedBy(nullptr, hasCount, count));
+  // The three words, as the contract spells them.
+  EXPECT_STREQ(mm::regionLoadStateName(mm::RegionLoadState::Closed), "closed");
+  EXPECT_STREQ(mm::regionLoadStateName(mm::RegionLoadState::None), "none");
+  EXPECT_STREQ(mm::regionLoadStateName(mm::RegionLoadState::Unanswered), "unanswered");
+  // And the one space the line is, because `StrHelper::isBlank` takes a run of spaces and
+  // `onPeerDataRecv` reads a text as a command only past its five-byte header.
+  EXPECT_STREQ(mm::kRegionLoadTerminator, " ");
+  EXPECT_EQ(mm::kRegionLoadMaxTries, 3);
+}
+
+// **A silence that is no silence to read** (task p1.33-96): the three lines this firmware sends
+// that the repeater answers with nothing by design, which earn no closing line after them.
+TEST(RegionLoad, ThreeLinesAreAnsweredWithNothingByDesignAndEarnNoClosingLine) {
+  const std::string own = std::string(64, 'a');
+  EXPECT_TRUE(mm::cliSilenceIsTheAnswer("reboot", own.c_str()));
+  EXPECT_TRUE(mm::cliSilenceIsTheAnswer("region load", own.c_str()));
+  EXPECT_TRUE(mm::cliSilenceIsTheAnswer(("setperm " + own + " 1").c_str(), own.c_str()));
+  EXPECT_TRUE(mm::cliSilenceIsTheAnswer(("setperm " + std::string(64, 'A') + " 0").c_str(), own.c_str()))
+      << "the key is hex and the comparison is case-folded, as sameKey is";
+  // Somebody else's entry leaves this session at admin, so its silence is a silence like any
+  // other - and so is every line of the rest of the console.
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer(("setperm " + std::string(64, 'b') + " 1").c_str(), own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer("set tx 20", own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer("region save", own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer("region default dk", own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer("get name", own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer("ver", own.c_str()));
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer(nullptr, own.c_str()));
+  // A board that does not know its own key cannot judge the one clause that needs it, and reads
+  // such a line as any other.
+  EXPECT_FALSE(mm::cliSilenceIsTheAnswer(("setperm " + own + " 1").c_str(), nullptr));
 }
 
 // The terminator goes out even when the sequence died of the lease: a repeater left in load mode

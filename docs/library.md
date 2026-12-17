@@ -615,6 +615,72 @@ out and poor back fails where a flood might have got through — and then the jo
 ends exactly as a silence has always ended it, `unreachable`, with nothing new
 tried. A trace shows both directions; a pin is the cure.
 
+### 3.10 A console that reads every line as a region name
+
+`region load` puts the repeater's console into a **mode**, and the mode is the
+repeater's own: from the line that opened it until one blank line arrives, every
+console line it hears is read as a region name, stored if it looks like one, and
+**answered with nothing**
+(`examples/simple_repeater/MyMesh.cpp` at `a2921870`: `startRegionsLoad` ~L1283,
+the branch ~L1335–1367). `ver` sent to such a repeater is a region called `ver`.
+`set tx 20` is a region called `set tx 20`. Nothing comes back, and until task
+p1.33-96 this library read that silence as a repeater off the air: Ebeltoft's
+node answered nothing for eighteen days, every job of it ended `unreachable`, and
+the repeater was on the air the whole time with an apply's lost blank line still
+holding its console open.
+
+**One blank line ends it**, and that line is safe to send to a console in no such
+mode at all: `CommonCLI::handleCommand` skips the leading spaces, nothing matches
+an empty command, and the last branch answers `Unknown command`
+(`src/helpers/CommonCLI.cpp:444-445`). So its answer says which it was —
+`OK - loaded N regions` is a load that really was open, anything else is a
+console that was not — and asking costs one line.
+
+So the library sends it in **three places**, each with the same three tries:
+
+| where | when |
+|---|---|
+| a `config.apply` | where the sequence's own escape line goes today, unchanged in what it sends |
+| **before a job's first console line** | the claim carries `closeRegionLoad: true` — the server says a load may be open on this repeater |
+| **after a console line went unanswered** | in a job this repeater has otherwise answered: once a job, to find out whether the silence was the mode |
+
+Each try is its own transaction with its own sender timestamp, and the line goes
+out **whatever the lease says** (`JobRunner::spend`): until it arrives, that
+console answers nothing at all, so a lease that has run out is no reason to leave
+it open for the next job. It carries no prefix, for the reason §3.8's last row
+gives. And a load that really was open earns the line that went unanswered **one
+more send**, because a line read as a region name did not run.
+
+**Three lines are exempt from the check after a silence**, because their silence
+*is* their answer and a closing line after them would be three transactions spent
+on nothing (`agent/CliReplies.h`, `cliSilenceIsTheAnswer`): `reboot`, which does
+not return; `region load` itself, which is how the mode is opened; and
+`setperm <own key> <level>`, the one line this board cannot ask twice (§3.7).
+
+**The result says what the line came to**, whenever it was sent, as
+`regionLoad` on the envelope:
+
+```json
+{"state":"closed","tries":2,"regions":7}
+```
+
+`closed` is a load that was open and is now shut — `regions` is the count the
+repeater answered with, and the line that found it is sent again. `none` is a
+console that was in no such mode, and the job carries on. `unanswered` is three
+tries and no answer: **nothing more is sent to that console at all**, the ACL
+restore included, the session is dropped, and the job ends `unreachable` with
+`failedAt: request`. The next login from this key puts the entry back
+(EXIT-NODES §7's third rule), which is the same remedy a session that died before
+its restore has. The one job that sends the line and reports nothing is an apply
+whose own load closed `OK - loaded` at the **first** try: that is the apply
+working as it always did, and it was never a load this job found.
+
+**For your `IMesh`: do nothing.** As with §3.6 to §3.9, the rule is the
+library's. A job that puts no console line on the air — a status read, a
+telemetry read, a trace — ignores the claim's member entirely, because
+`region load` is `handleCommand`'s mode and a binary request never passes through
+it.
+
 ## 4. `IUplink` — meshmaster.dk
 
 `agent/IUplink.h`. Seven calls of [API §3](https://github.com/twinoak/meshmaster.dk/blob/master/spec/API.md#3-agent-api-agentv1),
@@ -1907,7 +1973,7 @@ goes. The copied tree is the contract; this one is a promissory note, and a
 difference between them is a wire the two ends do not agree on, found before a
 release rather than after.
 
-**Ten wait there today.** Six are the console's (§6.7), written from task
+**Fifteen wait there today.** Six are the console's (§6.7), written from task
 p1.31-88's own line while meshmaster.dk's pile 4.63 had not run:
 `HeartbeatConsole.json` and `AgentHeartbeatConsole.json` for the heartbeat's
 member, `ConsoleAsk.json`, `ConsoleReply.json` and `HeartbeatReplyConsole.json`
@@ -1919,7 +1985,13 @@ two are the bytes to compare first at the sync. Three more are the followed log'
 (§6.8), from task p1.31-89: `ConsoleLog.json` for the post and
 `HeartbeatConsoleLog.json` and `ConsoleReplyFollow.json` for the two members the
 follow adds a field to. The tenth is `RouteFloodPayload.json`, the payload of the
-`route.flood` job type.
+`route.flood` job type. The last five are the region load's (§3.10), from task
+p1.33-96: `ClaimedJobCloseRegionLoad.json` for the claim's member, one result for
+each `state` the result's member can carry, and `RegionLoadReport.json` for the
+member itself. **Those five are the one set that waits having already been
+compared** — meshmaster.dk's task p4.64-294 was on its `master` when 96 ran, so
+they were copied from it byte for byte rather than written from a line, and all
+that is owed is the sync.
 
 **Ten have waited before now**, and all ten came across the same bytes as
 the lines that had waited: the neighbours result and the update's five in the sync

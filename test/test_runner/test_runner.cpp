@@ -291,6 +291,12 @@ class RunnerTest : public ::testing::Test {
   // every job that made no login of its own, every job the mesh answered without the air, and
   // every result of a board whose own clock is not set. Neither name appears in any result
   // record, so the top-level member is the only one there is to find.
+  // **What the line that ends a region load came to** (task p1.33-96), as the envelope's own
+  // object - `{"state":...,"tries":...}` with `regions` only where a load really was open - or ""
+  // when the result carries no such member, which is every job that sent no such line. No result
+  // record of any type carries a member of that name, so the top-level one is the only one there
+  // is to find.
+  std::string regionLoadOf(const std::string& body) const { return memberOf(body, "regionLoad"); }
   std::string repeaterClockOf(const std::string& body) const { return memberOf(body, "repeaterClockS"); }
   std::string agentClockOf(const std::string& body) const { return memberOf(body, "agentClockS"); }
 
@@ -2688,7 +2694,10 @@ TEST_F(RunnerTest, AnAclLoginAnsweredWithSomethingElseIsFailedAtTheLoginAsASilen
   EXPECT_EQ(failedAtOf(body), "login") << body;
 }
 
-// `admin`: the login was answered and the line after it was not. Nothing about any password.
+// `admin`: the login was answered and the line after it was not. Nothing about any password - and
+// since task p1.33-96 the line that ends a region load goes out after that silence, because a line
+// nobody answered in a job this repeater *has* answered may have been read as a region name. Here
+// no load is open, so its answer says so and `failedAt` is still the job's own request.
 TEST_F(RunnerTest, AnAdminRequestLostAfterAnAnsweredLoginIsFailedAtTheRequest) {
   mesh.silenceLine("set tx 20");  // the repeater is on the air and this line is never answered
   const std::string body = run(fake::Job(12424, "cli")
@@ -2699,7 +2708,10 @@ TEST_F(RunnerTest, AnAdminRequestLostAfterAnAnsweredLoginIsFailedAtTheRequest) {
 
   EXPECT_EQ(outcomeOf(body), "unreachable");
   EXPECT_EQ(mesh.logins(), 1) << "the login was answered";
-  EXPECT_EQ(mesh.cliLines(), 1) << "a CLI line is sent once and never retried";
+  EXPECT_EQ(mesh.cliLines(), 2) << "the job's own line, sent once and never retried, and the one line that ends a "
+                                   "region load after its silence";
+  EXPECT_EQ(mesh.timesSent("set tx 20"), 1) << "a CLI line is sent once and never retried";
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"none\",\"tries\":1}") << body;
   EXPECT_EQ(failedAtOf(body), "request") << body;
 }
 
@@ -4022,6 +4034,134 @@ TEST_F(RunnerTest, TheLogOfARealJobIsOneEntryPerLine) {
   EXPECT_EQ(log.substr(0, log.find('\n')).rfind("job 12420 status for repeater", 0), 0u)
       << "the first line is the whole of the first entry: " << log;
   EXPECT_NE(body.find("\\n"), std::string::npos) << "and the envelope escaped it: " << body;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A region load is closed (task p1.33-96; meshmaster.dk's task p4.64-294)
+//
+// A repeater in `region load` reads **every** console line as a region name and answers none of
+// them, and nothing but one blank line takes it out again (MyMesh.cpp:1335-1367 at the pin). That
+// is what Ebeltoft was for eighteen days: a job's own `set tx 20` loaded as a region, answered
+// with nothing, and read here as a repeater off the air. The one line that ends it goes out
+// where this job may have found such a mode, and its answer says which it was: `OK - loaded N`
+// is a load that really was open, `Unknown command` is a console that was never in one
+// (CommonCLI.cpp:444-445 answers the same blank line there), and three unanswered tries are a
+// console nothing more is sent to.
+
+// (1) The claim's own member: the line goes out before this job's first console line, and the
+// job's line then runs - which it could not have done one send earlier.
+TEST_F(RunnerTest, AClaimThatSaysCloseRegionLoadSendsThatLineFirstAndTheJobsLineThenRuns) {
+  mesh.putInRegionLoad(7);  // the repeater has been loading regions since somebody walked away
+  const std::string body = run(fake::Job(12440, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .closingTheRegionLoad());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  const std::vector<std::string> lines = mesh.lines();
+  const std::vector<std::string> prefixes = mesh.linePrefixes();
+  ASSERT_EQ(lines.size(), 2u) << "the closing line and the job's own, and nothing else";
+  EXPECT_EQ(lines[0], " ") << "the line that ends a region load goes first";
+  EXPECT_EQ(prefixes[0], "") << "bare: handleCommand answers it before it reads a prefix";
+  EXPECT_EQ(lines[1], "ver") << "and then the job's own line, on a console that runs it again";
+  EXPECT_FALSE(mesh.inRegionLoad()) << "the load is closed";
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"closed\",\"tries\":1,\"regions\":7}") << body;
+  EXPECT_EQ(transactionsOf(body), 3) << "the login, the closing line, and the job's own line";
+  EXPECT_NE(dataOf(body).find("v1.17.1"), std::string::npos) << "the line really ran: " << dataOf(body);
+  EXPECT_NE(logOf(body).find("7 region(s) loaded"), std::string::npos) << body;
+}
+
+// (2) The same claim against a console that is in no such mode: the line is answered `Unknown
+// command`, which is `none` - and the job carries on exactly as it would have without the member.
+TEST_F(RunnerTest, TheSameClaimAgainstAConsoleInNoSuchModeSaysNoneAndTheJobsLineIsAnswered) {
+  const std::string body = run(fake::Job(12441, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .closingTheRegionLoad());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  const std::vector<std::string> lines = mesh.lines();
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(lines[0], " ") << "sent whatever the repeater is doing: nothing here knows which it is";
+  EXPECT_EQ(lines[1], "ver");
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"none\",\"tries\":1}") << "no count, because no load was open";
+  EXPECT_EQ(transactionsOf(body), 3) << "the login, the closing line, and the job's own line";
+  EXPECT_NE(dataOf(body).find("v1.17.1"), std::string::npos) << dataOf(body);
+  EXPECT_NE(logOf(body).find("no region load is open here"), std::string::npos) << body;
+}
+
+// (3) Three tries and no answer: the console is gone. The job's own line is never sent - it would
+// be loaded as a region - and neither is the restore, which is a console line like any other.
+TEST_F(RunnerTest, AClosingLineNobodyAnswersSendsNothingElseAtAllAndEndsUnreachable) {
+  mesh.putInRegionLoad(2);
+  mesh.silenceLine(" ");  // the one line that could end the mode never arrives
+  const std::string body = run(fake::Job(12442, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .closingTheRegionLoad());
+
+  EXPECT_EQ(outcomeOf(body), "unreachable") << body;
+  EXPECT_EQ(mesh.timesSent(" "), 3) << "three tries at most, and there is no fourth";
+  EXPECT_EQ(mesh.cliLines(), 3) << "nothing but those three: not the job's line, and not the restore";
+  EXPECT_EQ(mesh.timesSent("ver"), 0) << "a line sent now is loaded as a region named ver";
+  EXPECT_EQ(mesh.timesSent("setperm " + self() + " 1"), 0) << "the restore is a console line too";
+  EXPECT_EQ(mesh.levelOf(self()), mm::kPermAdmin) << "where this job's own login left it";
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"unanswered\",\"tries\":3}") << body;
+  EXPECT_EQ(failedAtOf(body), "request") << body;
+  EXPECT_EQ(transactionsOf(body), 4) << "the login and the three tries";
+  EXPECT_NE(logOf(body).find("nothing more is sent to its console"), std::string::npos) << body;
+  EXPECT_NE(logOf(body).find("the next login from this key is what puts the entry right"), std::string::npos)
+      << "and the remedy the dropped session leaves behind: " << body;
+}
+
+// (4) No member at all, a login this repeater answered, and the job's own line into silence: the
+// closing line goes out **once** to find out, a load really was open, and the line is sent again
+// because a line read as a region name did not run. This is Ebeltoft, ended in one job.
+TEST_F(RunnerTest, ALineNobodyAnsweredIsCheckedOnceAndSentAgainWhenALoadWasOpen) {
+  mesh.putInRegionLoad(3);
+  const std::string body = run(fake::Job(12443, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"set tx 20\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  const std::vector<std::string> lines = mesh.lines();
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_NE(lines[0].find("set tx 20"), std::string::npos)
+      << "the job's own line, read as a region name and answered with nothing: " << lines[0];
+  EXPECT_EQ(lines[1], " ") << "the line that ends a region load, after that silence and once";
+  EXPECT_EQ(lines[2], "set tx 20") << "and the job's line again, on a console that runs it now";
+  EXPECT_EQ(mesh.config().at("tx"), "20") << "it ran this time";
+  EXPECT_EQ(mesh.regionsLoaded(), 3) << "a prefixed line is no region name, so the map is the map it was";
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"closed\",\"tries\":1,\"regions\":3}") << body;
+  EXPECT_EQ(transactionsOf(body), 4) << "the login, the line, the closing line, and the line once more";
+  EXPECT_NE(logOf(body).find("a console line of this job went unanswered"), std::string::npos) << body;
+}
+
+// (5) A job that puts no line on a console ignores the member: `region load` is handleCommand's
+// mode and a binary request never passes through it, so a status read of such a repeater is the
+// status read it always was - and nothing of it closes the load.
+TEST_F(RunnerTest, AJobThatSendsNoConsoleLineIgnoresTheClaimsMember) {
+  mesh.putInRegionLoad(4);
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12444, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .closingTheRegionLoad());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.cliLines(), 0) << "a status read is a request, and handleRequest knows no such mode";
+  EXPECT_EQ(regionLoadOf(body), "") << "no line was sent, so the result says nothing of one: " << body;
+  EXPECT_TRUE(mesh.inRegionLoad()) << "and nothing of this job closed the load";
 }
 
 }  // namespace
