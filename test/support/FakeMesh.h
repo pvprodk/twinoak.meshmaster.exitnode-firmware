@@ -71,7 +71,8 @@
 // answer: cli-setperm           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1377-1398 MyMesh::handleCommand -- `setperm <pubkey-hex> <level>` answers OK, or Err - bad params / Err - bad pubkey / Err - invalid params
 // answer: cli-setperm-zero      cite: fw companion-v1.19.0 a2921870 src/helpers/ClientACL.cpp:130-142 ClientACL::applyPermissions -- a setperm at the guest role **deletes** the entry and moves the later ones down; it is not an entry held at guest, and a second setperm for the same key is then `Err - invalid params`
 // answer: cli-setperm-zero      cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:798-886 MyMesh::onPeerDataRecv -- the reply is addressed to `client`, a pointer into the slot the sender held **before** handleCommand ran, so a deletion at or below that slot sends the "OK" to whichever client now sits in it and it never reaches us (task p1.10-48)
-// answer: cli-region-load       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1335-1367 MyMesh::handleCommand -- in load mode a region line is answered with nothing and the blank line ends the load with `OK - loaded N regions`
+// answer: cli-region-load       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1335-1367 MyMesh::handleCommand -- in load mode **every** line is answered with nothing, whatever it says, and only the blank one ends the load with `OK - loaded N regions`. A line is stored as a region only where it is indented by 1 to 7 spaces and carries a name, so the count the blank line answers is the map's and not the lines swallowed (task p1.33-96)
+// answer: cli-region-load       cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:444-445 CommonCLI::handleCommand -- **outside** the mode that same blank line is answered `Unknown command`: handleCommand skips its leading spaces, nothing matches an empty command, and the last branch answers. That is what makes the line safe to send at any time, and its answer is what says which it was (task p1.33-96)
 // answer: cli-reboot            cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:196-197 CommonCLI::handleCommand -- `reboot` is _board->reboot(), which does not return: the silence is the answer
 // answer: cli-advert            cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:202-209 CommonCLI::handleCommand -- `advert` answers `OK - Advert sent` and `advert.zerohop` answers `OK - zerohop advert sent`
 // answer: cli-time              cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:229-241 CommonCLI::handleCommand -- `time <unix>` above the clock answers `OK - clock set: ...` and at or below it `(ERR: clock cannot go backwards)`
@@ -294,6 +295,18 @@ class FakeMesh : public mm::IMesh {
   // mesh a firmware built on the library has until it implements it - and a `route.flood` that
   // names a scope on such a mesh is `unsupported` with nothing sent.
   void setTakesANamedFloodScope(bool takes) { takesANamedFloodScope_ = takes; }
+  // **A repeater already in region-load mode** (task p1.33-96), which is what Ebeltoft was for
+  // eighteen days: the mode is the repeater's own and nothing of an exit node's says how it got
+  // there - an apply whose blank line was lost, or a person who typed `region load` in the app and
+  // walked away. `loaded` is how many regions the temporary map holds already, which is what the
+  // blank line that ends the mode will answer with.
+  void putInRegionLoad(int loaded = 0) {
+    regionLoadActive_ = true;
+    loadedRegions_ = loaded;
+  }
+  // Whether it is in that mode now: `region load` put it there, or `putInRegionLoad` did, and the
+  // blank line took it out again.
+  bool inRegionLoad() const { return regionLoadActive_; }
   void setRegionDefault(const std::string& scope) { regionDefault_ = scope; }
   void setNeighbours(std::vector<NeighbourEntry> list) { neighbours_ = std::move(list); }
   void setRepeaterClock(uint32_t epoch) { repeaterNow_ = epoch; }
@@ -1204,7 +1217,17 @@ class FakeMesh : public mm::IMesh {
         std::snprintf(reply, sizeof reply, "OK - loaded %d regions", loadedRegions_);
         return reply;
       }
-      loadedRegions_++;
+      // Every other line is swallowed, whatever it says - which is the whole of the fault this
+      // mode is: `ver` sent to a repeater in it is read as a region name and answered with
+      // nothing. It is **stored** as a region only where `handleCommand` would store one: indented
+      // by 1 to 7 spaces, with a name after the indent. So the count the blank line answers is the
+      // map's and not every line that went into the silence (task p1.33-96).
+      const size_t indent = command.find_first_not_of(' ');
+      const unsigned char first = indent == std::string::npos ? 0u : static_cast<unsigned char>(command[indent]);
+      // `RegionMap::is_name_char` (src/helpers/RegionMap.cpp:52-55 at a2921870): a `-`, a `$`, a
+      // `#`, a digit, or any byte from `A` upwards.
+      const bool named = first == '-' || first == '$' || first == '#' || (first >= '0' && first <= '9') || first >= 'A';
+      if (indent >= 1 && indent < 8 && named) loadedRegions_++;
       return "";
     }
 

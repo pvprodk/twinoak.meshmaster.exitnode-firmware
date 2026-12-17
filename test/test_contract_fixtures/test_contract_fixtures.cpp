@@ -245,7 +245,7 @@ TEST(ContractFixtures, TheNestedOnesAreHeldVerbatimByTheirEnvelope) {
 // two can be compared byte for byte and a wire the two ends do not agree on is found before any
 // release.
 //
-// **Seven wait today**, and the ten before them came across in two syncs - the neighbours result
+// **Fifteen wait today**, and the ten before them came across in two syncs - the neighbours result
 // and the update's five on 19 November (tasks p1.15-56 and p1.15-61), and the four claims and
 // answers of tasks p1.20-69 and p1.20-70 in task p1.25-77's sync, each the same bytes as the line
 // that had waited. A task that writes a waiting fixture adds `{"Name.json", kName}` to `kWaiting`,
@@ -314,6 +314,58 @@ const char kHeartbeatConsoleLog[] =
     "\"update\",\"get\",\"get mqtt.status\",\"reboot\"],\"log\":true}\n";
 const char kConsoleReplyFollow[] = "{\"follow\":true}\n";
 
+// And the region load's five (task p1.33-96; meshmaster.dk's task p4.64-294): the claim's member,
+// each `state` the result's member can carry, and the member itself as a record of its own.
+// Unlike the ten above these were **copied from that repository's `master`** (`07f9d97`, the clone
+// beside this one, 17 December) rather than written here from a task's line, so the comparison a
+// waiting fixture waits for is already done and these bytes are the contract's own. They wait all
+// the same because `tools/sync-fixtures.ps1` is not this task's to run: the set it brings also
+// carries the console's nine and task p1.29-86's flood sample into the copied tree, and those are
+// the `[next]` items of pile 1.31's FOLLOWUPS.md to repoint. The sixth file of that task,
+// `CliPayloadCloseRegionLoad.json`, is the server's own tick on a `cli` payload and no envelope
+// this firmware reads, so nothing here holds it.
+const char kClaimedJobCloseRegionLoad[] =
+    "{\"id\":12345,\"type\":\"status\",\"repeater\":{\"id\":17,\"label\":\"Grenaa Chimney #1\","
+    "\"publicKey\":\"a1b2\"},\"credentialClass\":\"guest\",\"leaseUntil\":\"2026-09-18T10:02:03Z\","
+    "\"timeouts\":{\"perHopMs\":8000,\"loginMs\":16000},\"payload\":{},"
+    "\"credential\":{\"guestPassword\":\"guest-pw-sample\"},\"path\":{\"hops\":[\"a1\",\"7f\"],"
+    "\"source\":\"advert\",\"learnedAt\":\"2026-09-18T10:00:00Z\"},"
+    "\"idempotencyKey\":\"schedule:17:status:2026-09-18T10:00Z\",\"groupWith\":[12346],"
+    "\"closeRegionLoad\":true}\n";
+
+const char kJobResultReportRegionClosed[] =
+    "{\"clientId\":\"e7c5\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\","
+    "\"finishedAt\":\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,"
+    "\"transactions\":2,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,"
+    "\"lastSnr\":6.25,\"uptimeS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,"
+    "\"recvFlood\":900,\"recvDirect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,"
+    "\"dups\":{\"flood\":3,\"direct\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\","
+    "\"nodeName\":\"Grenaa Chimney #1\",\"ownerInfo\":\"TwinOak\"},"
+    "\"log\":\"login (guest) try 1: ok; the line that ends a region load,"
+    " try 1: no reply; try 2: ok - loaded 7 regions\",\"regionLoad\":{\"state\":\"closed\",\"tries\":2,"
+    "\"regions\":7}}\n";
+
+const char kJobResultReportRegionNone[] =
+    "{\"clientId\":\"e7c6\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\","
+    "\"finishedAt\":\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,"
+    "\"transactions\":2,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,"
+    "\"lastSnr\":6.25,\"uptimeS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,"
+    "\"recvFlood\":900,\"recvDirect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,"
+    "\"dups\":{\"flood\":3,\"direct\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\","
+    "\"nodeName\":\"Grenaa Chimney #1\",\"ownerInfo\":\"TwinOak\"},"
+    "\"log\":\"login (guest) try 1: ok; the line that ends a region load, try 1: ok - Unknown command\","
+    "\"regionLoad\":{\"state\":\"none\",\"tries\":1}}\n";
+
+const char kJobResultReportRegionUnanswered[] =
+    "{\"clientId\":\"e7c7\",\"outcome\":\"unreachable\",\"startedAt\":\"2026-12-17T09:00:00Z\","
+    "\"finishedAt\":\"2026-12-17T09:01:12Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"transactions\":4,"
+    "\"log\":\"login (admin) try 1: ok; the line that ends a region load,"
+    " try 1: no reply; try 2: no reply; try 3: no reply\",\"failedAt\":\"request\","
+    "\"regionLoad\":{\"state\":\"unanswered\",\"tries\":3}}\n";
+
+const char kRegionLoadReport[] = "{\"state\":\"closed\",\"tries\":2,\"regions\":7}\n";
+
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
     {"HeartbeatConsole.json", kHeartbeatConsole},
@@ -325,6 +377,11 @@ const std::vector<Waiting> kWaiting = {
     {"ConsoleLog.json", kConsoleLog},
     {"HeartbeatConsoleLog.json", kHeartbeatConsoleLog},
     {"ConsoleReplyFollow.json", kConsoleReplyFollow},
+    {"ClaimedJobCloseRegionLoad.json", kClaimedJobCloseRegionLoad},
+    {"JobResultReportRegionClosed.json", kJobResultReportRegionClosed},
+    {"JobResultReportRegionNone.json", kJobResultReportRegionNone},
+    {"JobResultReportRegionUnanswered.json", kJobResultReportRegionUnanswered},
+    {"RegionLoadReport.json", kRegionLoadReport},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -386,6 +443,39 @@ TEST(WaitingFixtures, TheConsolesNestedOnesAreHeldVerbatimByTheirEnvelope) {
 
   // The result is nobody's member: a body of its own, on a route of its own.
   EXPECT_EQ(std::string::npos, reply.find(body(result)));
+}
+
+// The region load's own nesting (task p1.33-96): `RegionLoadReport.json` is a record and the
+// three results carry it, so the file is inside the result that reports a closed load byte for
+// byte - and the claim is `ClaimedJob.json` with the one member appended, which is what makes the
+// member an addition to the claim rather than a claim of its own.
+TEST(WaitingFixtures, TheRegionLoadsAreHeldVerbatimByTheEnvelopesThatCarryThem) {
+  const std::string member = read_file(ahead_dir() / "RegionLoadReport.json");
+  const std::string closed = read_file(ahead_dir() / "JobResultReportRegionClosed.json");
+  const std::string claim = read_file(ahead_dir() / "ClaimedJobCloseRegionLoad.json");
+  const std::string base = read_file(fixtures_dir() / "ClaimedJob.json");
+  for (const std::string* one : {&member, &closed, &claim, &base}) {
+    ASSERT_FALSE(one->empty()) << "run tools/sync-fixtures.ps1";
+  }
+
+  const auto body = [](const std::string& text) { return text.substr(0, text.size() - 1); };
+  EXPECT_NE(std::string::npos, closed.find(body(member)))
+      << "JobResultReportRegionClosed.json no longer holds RegionLoadReport.json verbatim";
+  // The claim: every byte of `ClaimedJob.json` less its closing brace, then the member.
+  std::string head = body(base);
+  ASSERT_EQ('}', head.back());
+  head.pop_back();
+  EXPECT_EQ(head + ",\"closeRegionLoad\":true}\n", claim)
+      << "ClaimedJobCloseRegionLoad.json is no longer ClaimedJob.json plus the one member";
+
+  // The other two states carry the member too, and neither carries `regions`: a load that was
+  // never open loaded nothing, and one that answered nothing said nothing of a count.
+  for (const char* name : {"JobResultReportRegionNone.json", "JobResultReportRegionUnanswered.json"}) {
+    const std::string result = read_file(ahead_dir() / name);
+    ASSERT_FALSE(result.empty()) << name;
+    EXPECT_NE(std::string::npos, result.find("\"regionLoad\":{\"state\":\"")) << name;
+    EXPECT_EQ(std::string::npos, result.find("\"regions\":")) << name;
+  }
 }
 
 TEST(WaitingFixtures, NoneOfThemIsInTheCopiedTreeOrItsManifest) {

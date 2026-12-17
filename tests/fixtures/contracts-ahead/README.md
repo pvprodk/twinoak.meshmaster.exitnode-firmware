@@ -1,12 +1,15 @@
 # The fixtures that wait
 
-**Ten wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Fifteen wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
 p4.58-282 carries word for word; the console's six of task p1.31-88, written
 from the contract text that repository's task p4.63-291 carries in the same
 words — that pile had not run when this one did; and the followed log's three of
 task p1.31-89, from that repository's task p4.63-293, which had not landed on its
-`master` when this one ran. Everything else this side needs is in the
+`master` when this one ran; and the region load's five of task p1.33-96, which are
+the one exception to the paragraph below — they were **copied** from that
+repository's `master`, because its task p4.64-294 had landed by the time this task
+ran and the only thing missing was the sync. Everything else this side needs is in the
 copied tree ([`tests/fixtures/contracts/`](../contracts/README.md)), which is
 the contract. Ten have waited here and all ten came across the same bytes as the
 lines that had waited — the neighbours result of task p1.15-56 and the update's five of
@@ -32,6 +35,17 @@ sentence - *while an ask is out the reply's `pollIntervalS` is 15* - and the cop
 now agree. The sync itself is still the next pile's (`tasks/phase-1.31/FOLLOWUPS.md`): bringing the
 set across also brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample, which are
 that task's to point at the copied tree.
+
+**The region load's five were copied, not written, on 17 December.** meshmaster.dk's task
+p4.64-294 was on that repository's `master` (`07f9d97`, the clone beside this one) when task
+p1.33-96 ran, so the five files - `ClaimedJobCloseRegionLoad.json`, the three results, one for each
+`state`, and `RegionLoadReport.json` - were read from the copied tree of the other side and written
+here byte for byte. The comparison a waiting fixture waits for is therefore already done, and these
+bytes are the contract's own rather than a reading of a line. They wait here all the same, for the
+one reason the other ten do: `tools/sync-fixtures.ps1` brings the whole set, the console's nine and
+`RouteFloodPayload.json` with it, and pointing those at the copied tree is the `[next]` item of pile
+1.31's `FOLLOWUPS.md`. The sixth file of that task, `CliPayloadCloseRegionLoad.json`, is the
+server's own tick on a `cli` payload and no envelope this firmware reads, so it is not here.
 
 **The log's three were compared on 17 December, off a branch.** meshmaster.dk's
 task p4.63-293 was being written in the clone beside this one while task p1.31-89
@@ -68,6 +82,11 @@ first item of the pile's `FOLLOWUPS.md`.
 | `ConsoleLog.json` | task p1.31-89, one post of a followed log: `POST /agent/v1/console/log` | task p4.63-293 |
 | `HeartbeatConsoleLog.json` | the same task, a **variant** of `HeartbeatConsole.json` with `log` beside its commands - it nests in nothing and nothing nests it | task p4.63-293 |
 | `ConsoleReplyFollow.json` | the same task, a **variant** of `ConsoleReply.json`'s shape carrying `follow` and no ask | task p4.63-293 |
+| `ClaimedJobCloseRegionLoad.json` | task p1.33-96, the claim's `closeRegionLoad`: `ClaimedJob.json` with the one member appended, true or absent and never false | task p4.64-294 |
+| `JobResultReportRegionClosed.json` | the same task, a result whose closing line found a load open, **nesting** `RegionLoadReport.json` | task p4.64-294 |
+| `JobResultReportRegionNone.json` | the same task, one whose closing line was answered `Unknown command`: `none`, and no `regions` | task p4.64-294 |
+| `JobResultReportRegionUnanswered.json` | the same task, one whose closing line went unanswered three times: `unanswered`, `unreachable`, and `failedAt` `request` | task p4.64-294 |
+| `RegionLoadReport.json` | the member itself, as a record of its own: `{state, tries, regions?}` | task p4.64-294 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and

@@ -575,6 +575,23 @@ class JobRunner {
     // off the front of it (JobLog above), so the reason is part of the line that tells the way
     // back rather than a line of its own - a job's evidence is worth more than a second sentence.
     const char* wayBackWhy = nullptr;
+    // ---------------------------------------------- a region load is closed (task p1.33-96)
+    //
+    // **What the line that ends a region load came to in this job**, which is what the result's
+    // `regionLoad` carries and what `openTheConsole` reads: `has` false while no such line has
+    // gone out, which is every job of a repeater nothing is suspected of. Once it says
+    // `unanswered` this console is gone - every line that repeater hears is read as a region name -
+    // and nothing more is sent to it, the restore line included.
+    RegionLoadReport regionLoad;
+    // The claim's own ask, acted on: it is **one** line a job, before the first console line.
+    bool closeAsked = false;
+    // The check after an unanswered console line: one a job too, and only where this repeater has
+    // answered something - a repeater nothing has answered is a repeater off the air, and the line
+    // would be three transactions into a silence.
+    bool silenceChecked = false;
+    // Whether a login, a request or a console line of **this job** was answered: what makes a
+    // silence afterwards worth the line that ends a load (meshmaster.dk's task p4.64-294).
+    bool heardFromTheRepeater = false;
   };
 
   // The word a result carries for where it failed, or nullptr: the rule above, with success and
@@ -690,6 +707,31 @@ class JobRunner {
   // past the lease, the region loader's terminator.
   Outcome cliLine(const ClaimedJob& job, Context& ctx, const char* what, const char* command, bool retry,
                   uint32_t* timestampUsed = nullptr, bool sensitive = false, bool escape = false);
+  // ---------------------------------------------------------------- a region load (task p1.33-96)
+  //
+  // **The gate before every console line of every job**: the line that ends a region load first
+  // where the claim asked for one - one line a job, after the login where the job has one, because
+  // `cliLine` is reached only once a session is in force - and then nothing at all once three
+  // tries of that line have gone unanswered. `Ok` when the line may go out; `Unreachable` when
+  // this console reads every line as a region name and nothing more is sent to it.
+  //
+  // `cliLine` asks it itself, which is the **one place** every console line of every handler
+  // passes through, and `runConfigApply` asks it once more before the plan: a region load's own
+  // lines are pushed without waiting for a reply and reach the mesh without passing here.
+  Outcome openTheConsole(const ClaimedJob& job, Context& ctx);
+  // **The closing line**: one space with no prefix (`kRegionLoadTerminator`), sent until it is
+  // answered, three times at most, each try a transaction of its own and each one past the lease.
+  // What it came to lands on `ctx.regionLoad`.
+  //
+  // `why` is why it went out, as a static string, and it is **part of the one line this writes**
+  // rather than a line of its own - the same reason `wayBackWhy` is: a job's log is 1 024 bytes
+  // and the evidence of what the job itself did is worth more than a second sentence.
+  void closeRegionLoad(const ClaimedJob& job, Context& ctx, const char* why);
+  // The check after a console line went unanswered: once a job, and only where a login, a request
+  // or a line of this job **was** answered and the line is not one whose silence *is* the answer
+  // (`cliSilenceIsTheAnswer`). True when a load was open, which is what earns that line one more
+  // send - it was read as a region name and did not run.
+  bool readAsARegion(const ClaimedJob& job, Context& ctx, const char* command);
   // The common shape of the two: the send, the wait, the retry and the re-login.
   template <typename Send>
   Outcome exchange(const ClaimedJob& job, Context& ctx, const char* what, bool retry, bool text, Send send,

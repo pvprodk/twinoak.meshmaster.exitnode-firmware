@@ -84,6 +84,31 @@ void cliPrefixFor(uint8_t n, char* out, size_t cap);
 //     `IMesh::sendCli` directly and never reach here.
 bool cliLineTakesPrefix(const char* command);
 
+// ------------------------------------------------- a silence that is the answer (task p1.33-96)
+//
+// **Whether this line's silence is no silence to read.** A console line nobody answered may have
+// been read as a region name by a repeater in region-load mode, and the line that ends a load is
+// what finds that out (agent/ConfigApply.h) - but three lines of this firmware are answered with
+// **nothing by design**, and sending a blank line after one of them would be wrong rather than
+// merely wasteful. The same three are the .NET agent's (`ConsoleOnceAsync`'s
+// `silenceIsTheAnswer`, meshmaster.dk's task p4.64-294):
+//
+//   - **`reboot`**, which is `_board->reboot()` and does not return (CommonCLI.cpp:196-197): three
+//     blank lines into a rebooting repeater would report the reboot as never sent;
+//   - **`region load`** typed at the console, which is the one way a person opens the mode on
+//     purpose: the very job that opened a load would close it again, and hand-driven region
+//     loading would stop working;
+//   - **`setperm <this board's own key> <level>`**, which once it has run leaves this key below
+//     admin, and `onPeerDataRecv` then drops every further line from it without a word
+//     (MyMesh.cpp:830). Its silence is read back with a blank login instead, which is the
+//     stronger check and was there first (task p1.10-48).
+//
+// A region line of a load is outside the rule already: it is pushed without waiting, and there is
+// no silence to read. `ownKeyHex` is this board's own public key, or nullptr for a caller that
+// has none - the `setperm` clause is then the one it cannot judge and the line is read as any
+// other.
+bool cliSilenceIsTheAnswer(const char* command, const char* ownKeyHex);
+
 // The reply with this line's prefix taken off, or **nullptr when it is not this line's reply**:
 // another prefix, or none. `prefix` is what `cliPrefixFor` wrote; an empty prefix passes every
 // reply through, which is the unprefixed line's rule as it always was.

@@ -117,6 +117,12 @@ class Job {
     idempotency_ = std::move(key);
     return *this;
   }
+  // **The server saying a region load may be open on this repeater** (task p1.33-96): `true` or
+  // absent on the wire, never `false`, which is why this is a switch and not a setter.
+  Job& closingTheRegionLoad() {
+    closeRegionLoad_ = true;
+    return *this;
+  }
 
   std::string json() const {
     std::string out = "{";
@@ -171,6 +177,8 @@ class Job {
       }
       out += "]";
     }
+    // Last, as `ClaimedJobCloseRegionLoad.json` has it.
+    if (closeRegionLoad_) out += ",\"closeRegionLoad\":true";
     out += "}";
     return out;
   }
@@ -201,6 +209,7 @@ class Job {
   std::vector<std::string> hops_ = {"a1", "7f"};
   std::vector<long long> group_;
   std::string idempotency_ = "schedule:17:job:2026-09-18T10:00Z";
+  bool closeRegionLoad_ = false;
 };
 
 }  // namespace fake
