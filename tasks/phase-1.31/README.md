@@ -71,11 +71,14 @@ handshake on such a board, 15 seconds at most*, Thomas: *"yes, do that"*.
 
 ## Before the run (Thomas)
 
-- **Pile 1.32's release on a V3 first, and Risskov's paste read.** It ran on 16 December
-  and gave a V3 about 33 000 bytes back by arithmetic. Tasks 88 and 89 add buffers, and
-  whether there is room for them is what `status` on Risskov says (phase 1.32's
-  follow-ups).
-- **That release's own pull request merged,** as before every pile after a release.
+- **0.7.14's own pull request merged,** as before every pile after a release.
+- **meshmaster.dk's pile 4.63 first, if it is to run at all today.** Then 88 and 89 copy
+  its fixtures where they would otherwise write them ahead, and no session reads the
+  other repository in the middle of a task.
+- **Risskov's paste on 0.7.14 is wanted before 88 and 89 are released, not before they
+  run.** Pile 1.32 gave a V3 about 33 000 bytes back by arithmetic; `status` on Risskov
+  says whether that is so (phase 1.32's follow-ups). Task 95 of this pile ran on
+  17 December and is in 0.7.14.
 - **Nothing of meshmaster.dk has to be there first.** The shapes are in both piles' task
   files in the same words, the fixtures wait ahead if they must, and a server that does
   not know the member skips it.

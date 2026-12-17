@@ -99,7 +99,7 @@ figures and inside its allowance.
   heartbeat, `observerGaveWay` and `observerErrors`; the session read in meshmaster.dk's
   code that a counter it has not seen is stored and listed as it comes, so nothing has to
   be deployed there. **A slot's task warns once** under 1 024 bytes of stack.
-- [ ] **[next] The second condition has no room for a call over the kept connection.** Read
+- [x] **[next] The second condition has no room for a call over the kept connection.** Read
   in `Connection.cpp`: `free < h.took() + kHeapFloorBytes`. Only a call that opens a
   connection waits for a slot's handshake. One over the kept connection does not, and it
   dips about 6 200. If it lands inside a handshake the gate let through with nothing to
@@ -110,7 +110,8 @@ figures and inside its allowance.
   22:24:44 to 22:24:48 and `observations: 1 posted` at 22:24:46, on the reconnect that
   took the heap to 2 740. So this is the next thing to take, with or before pile 1.31.
   Written on 17 December as task 95 of pile 1.31 (*every uplink call takes its turn*),
-  at Thomas's word. Not ticked until it has run.
+  at Thomas's word. Ran the same day and merged as #110: ticked. Its review is in that
+  pile's follow-ups, with the one thing it found.
 - [ ] **[none] The turn's two flags are `volatile` with plain assignment,** taken on the
   loop's task and released on esp-mqtt's. The header says it is the bargain
   `TlsHeap.cpp` strikes.
