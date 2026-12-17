@@ -1326,7 +1326,7 @@ an exit node.**
 
 - [ ] **⚠ The three lines, copied back as they are.**
       `cable     connected, 100 Mbit/s full duplex, 192.168.x.y (1 connects, 0 drops), mac …, name meshmaster-xxxx`;
-      `wifi      off, wifi.ssid is unset, mac …, name meshmaster-xxxx`;
+      `wifi      off, wifi.ssid is unset and the driver is stopped, mac …, name meshmaster-xxxx`;
       `link      the cable carries (1 connects, 0 drops); the cable carries; wifi.ssid is unset, so there is no fallback`.
 - [ ] **⚠ `time` says `from sntp`, and `server` says it was answered.**
 - [ ] **⚠ The cable's MAC is not the station's.** The `cable` line's MAC should be
@@ -1393,9 +1393,10 @@ Now set the fallback, so the board has somewhere to go:
 `set wifi.ssid …` and `set wifi.pass …` (the passphrase echoes as asterisks and
 is printed by nothing afterwards). Nothing joins: the log says
 `wifi: not started, the cable carries` and the `wifi` line reads
-`stopped, <ssid> is the fallback and the cable carries (0 connects, 0 drops)`
-**at once**, because **only ever one interface is up** and while the cable
-carries the station is down.
+`off, the cable carries; <ssid> is the fallback and the driver is stopped (0
+connects, 0 drops)` **at once**, because **only ever one interface is up** and
+while the cable carries the station is not merely down — its driver is not
+running at all (task p1.31-91).
 
 Then **pull the cable**.
 
@@ -1412,17 +1413,36 @@ Then **pull the cable**.
 - [ ] **⚠ And the server never noticed.** The exit node's page stays online
       across the change; at most one heartbeat is late.
 - [ ] **⚠ `wifi` still scans.** `wifi` at the console lists the networks this
-      board can see, with their signal — both while WiFi carries and while it is
-      `stopped` and the cable carries, because the station stays in STA mode
-      either way. This board's WiFi is the ESP32-S3's own, as on both Heltecs,
-      and nothing of the cable touched it.
+      board can see, with their signal — both while WiFi carries and while the
+      cable carries and the driver is off. In the second case the command
+      **borrows** the driver and says so in one line,
+      `the driver was off, so it was started for this scan and stopped again`,
+      and the state line under it should read `off, the cable carries; …` again.
+      Copy both lines. This board's WiFi is the ESP32-S3's own, as on both
+      Heltecs, and nothing of the cable touched it.
+- [ ] **⚠ And the scan cost the cable nothing.** Right after the `wifi` above:
+      the `cable` and `link` lines of `status` should be what they were, with
+      the same connect and drop counts, and the exit node's page should not have
+      noticed. Borrowing the driver must not disturb the link that carries.
 
 ### Step 10 — Put the cable back, and the rest
 
 - [ ] **⚠ The cable comes back and WiFi goes, ten seconds later and not sooner.**
       `cable: link up …`, `cable: <address>`, then — after ten seconds —
-      `wifi: stopped` and `link: the cable carries (3 connects, 1 drops); the
-      cable carries, wifi stopped`.
+      `wifi: stopped`, `wifi: the driver was stopped` and `link: the cable
+      carries (3 connects, 1 drops); the cable carries, wifi stopped`. The
+      `wifi` line of `status` should read `off, the cable carries; <ssid> is the
+      fallback and the driver is stopped (1 connects, 0 drops)`.
+- [ ] **⚠ What the PoE port draws, before and after (task p1.31-91).** This is
+      the figure nobody has, and it needs a meter — an inline USB/PoE power
+      meter, or a managed switch that reports per-port draw. Take a reading with
+      the firmware **before** 0.7.15 (the WiFi driver ran from boot whether the
+      cable carried or not) and one with this one, both with the cable carrying
+      and the board idle for a few minutes, and say what the two were. The
+      board's temperature by hand at the same two moments is worth having too.
+      The saving is the WiFi radio and its task; the expectation is tens of
+      milliamps at 5 V, and **a reading either way is the answer** — nothing in
+      the firmware can measure it.
 - [ ] **⚠ Two quick pulls change nothing.** Pull the cable and put it straight
       back, twice in a row: **nothing should stop**, and the `link` line should
       stay `wifi carries` throughout. That ten-second hold is exactly what it is

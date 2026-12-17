@@ -10,6 +10,14 @@
 // one interface is up at a time. `start()` and `stop()` are that, and nothing else calls them - a
 // board with one network port never leaves the state machine below.
 //
+// **Off means stopped, not merely disconnected** (task p1.31-91). On such a board the driver is
+// not started at boot at all, is started when the choice first wants WiFi, and is put back in
+// `WIFI_OFF` - `esp_wifi_stop()` and `esp_wifi_deinit()` under the pinned Arduino core - when the
+// choice no longer wants it. So a ThinkNode M7 whose cable carries, and one with no `wifi.ssid`
+// at all, has no WiFi driver running, no station netif and no radio on. A board with one network
+// port is unchanged: its driver comes up in `begin()` and nothing ever stops it. `wifi` still
+// scans on either: the command borrows the driver for the scan and gives it back.
+//
 // The passphrase is read from NVS into a stack buffer for the one call that needs it and wiped
 // after; the driver's own habit of persisting credentials in its NVS namespace is turned off
 // (WiFi.persistent(false)), so the one copy on flash is the settings store's. `status` shows the
@@ -56,6 +64,11 @@ class WifiLink final : public Link {
   // was put down, so `drops()` keeps meaning connections that fell under this board.
   void start();
   void stop();
+  // Whether the WiFi driver itself is running - the station in `WIFI_STA`, its netif made, its
+  // buffers and its task allocated and the radio on. On a board with one network port this is
+  // true from `begin()` for ever; on a board with a cable it follows `start()` and `stop()`, and
+  // `wifi` turns it on and off again around a scan. `status` says so in words.
+  bool driverRunning() const { return driverOn_; }
   // Whether WiFi is wanted and has somewhere to go: `wifi.ssid` is set and `stop()` is not in
   // force. `configured()` is the key alone, which is what the choice asks.
   bool running() const { return state_ != State::Off && state_ != State::Stopped; }
@@ -91,6 +104,10 @@ class WifiLink final : public Link {
  private:
   void startAttempt();
   void scheduleRetry();
+  // The driver, on and off, both idempotent. WifiLink.cpp says which call the pinned core gives
+  // for the stop and what it leaves allocated (task p1.31-91).
+  void startDriver();
+  void stopDriver();
   // Reads the station MAC out of the eFuse and hands the framework the name built from it. Called
   // from `begin()` **before** `WiFi.mode(WIFI_STA)`, which is the one call that gives the name to
   // the station's netif and so to the DHCP request; WifiLink.cpp says why, at length.
@@ -112,6 +129,10 @@ class WifiLink final : public Link {
   // Whether WiFi is wanted at all. True on a board with no cable, for ever: nothing but
   // `start()`/`stop()` moves it, and only the choice on a board with two links calls those.
   bool wanted_ = true;
+  // Whether the driver is running, which is not the same question as `wanted_`: `wifi` borrows it
+  // for a scan on a board that wants no WiFi at all, and a board with one network port runs it
+  // from boot whether `wifi.ssid` is set or not.
+  bool driverOn_ = false;
   bool edge_ = false;
 };
 

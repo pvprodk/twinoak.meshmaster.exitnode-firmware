@@ -27,7 +27,7 @@ test, so it is the session the console accepts, line for line.
 | `errors` | every counter the heartbeat carries, under the name the exit node's page shows it by, with what it means and the figures beside it that never leave the board |
 | `reboots` | why this board is running: this boot's reset reason, how many restarts there have been since the last power cut, and the last five with their reason, the time and the uptime they happened at. The log is in RTC memory, so it survives a watchdog reset and a `reboot`, and a power cut clears it |
 | `dump` | the whole of the log ring, oldest first, whole lines only - 4 kB on a board without PSRAM and 64 kB on one with it ([*Followed from MeshMaster*](#followed-from-meshmaster)) — a board's answer to the Pi agent's journal. The same bytes the port printed and no others |
-| `wifi` | a blocking scan (a few seconds): every network with channel, RSSI and security, then the link's state |
+| `wifi` | a blocking scan (a few seconds): every network with channel, RSSI and security, then the link's state. On a board whose WiFi driver is off - a ThinkNode M7 on a cable (*[The WiFi driver, off while the cable carries](#the-wifi-driver-off-while-the-cable-carries)*) - the driver is started for the scan and stopped again, and one line above the state line says so |
 | `reboot` | restart; the reason is noted so that `reboots` after it says *asked for on the console* |
 | `update` | the same `!!` first line as `status` while the table sector holds no table, and then three things, read and printed; nothing is written. **`image`** — what this image says it is, read back from the 96 bytes the build placed inside it: the role, the board, the band and the version (`FIRMWARE-MANIFEST.md` §4, [`release.md` §5](release.md)). **`keys`** — the release keys this build trusts a manifest to be signed with, by their ids; `no release key in this build: no update will be taken` is the safe state and means exactly that. **`table`** — which partition table this board runs on: `one` (the table every merged image wrote before task p1.15-57's release: one application slot), `two` (a second slot, `app1`, is there) or `other` (a table this firmware does not recognise), and the application slots it has, with their offsets and sizes. **`other`** — what the slot that is not running holds: the version, the size, the first sixteen characters of the SHA-256 and the release it was fetched from, or `holds nothing this firmware will boot`. It survives a restart (task p1.15-59). **`back`** - what the slot that is **not** running holds, read out of the slot itself and not out of a record: the version its descriptor names, or that it holds an image with no descriptor, or nothing this firmware would boot, or another product for another board - and `update back` under it where that is what the command would do (task p1.16-64). **`trial`** - while a switched image is on trial: each of the three conditions, and the minutes left. **`last`** - how the last update ended, `committed` or `rolled back` with what was missing, with the versions either side and when the switch was made (task p1.15-60). **`asked`** - what meshmaster.dk asked for, if anything: the ask's id, the step it stands at, the release and its size while one is in hand, or how the last one ended and whether the server has its result yet. `this build trusts no release key` there means the server is never offered this board at all (task p1.15-61) |
 | `update slot` | add the second application slot to this board's table: erase the one sector at `0x8000`, write the new table, read it back and compare, then say to `reboot`. **The only command here that erases or writes flash**, and it writes that one sector and nothing else — the settings, the identity, the token and the application are all outside it. On a `two` board it says the slot is already there and writes nothing; on an `other` board it refuses in a sentence and says to flash the release's merged image over USB. **A write that fails is tried again**: the new table up to three times, and then the old one, as many times, so that a board whose table will not change is still a board that boots. One of three endings, named in the line below the sentence with the tries it took when it took more than one — `added`, `as-it-was` (the board is exactly as it was, and nothing is lost but the second slot) or `no-table` (neither held; the sector holds no table and the board does not boot if it restarts). While `no-table` stands the firmware puts the old table back once a minute for as long as it runs, and `update` and `status` both begin with a line saying the power must stay on; it goes away by itself when one holds. A power cut while any of it runs leaves a board that needs the merged image over USB before it boots again ([`field.md` §9](field.md#9-updating-a-board-that-is-already-in-the-field)) |
@@ -516,7 +516,7 @@ three lines about its network where a Heltec has one:
 
 ```
 cable     connected, 100 Mbit/s full duplex, 192.168.1.31 (1 connects, 0 drops), mac 36:85:18:1a:2b:3d, name meshmaster-2b3c
-wifi      stopped, Twinoak is the fallback and the cable carries (0 connects, 0 drops), mac 34:85:18:1a:2b:3c, name meshmaster-2b3c
+wifi      off, the cable carries; Twinoak is the fallback and the driver is stopped (0 connects, 0 drops), mac 34:85:18:1a:2b:3c, name meshmaster-2b3c
 link      the cable carries (1 connects, 0 drops); the cable carries, wifi stopped
 ```
 
@@ -529,8 +529,10 @@ address` (a link, and DHCP has not answered yet), `connected`, and
 not answer at boot and which is then a board with no cable at all.
 
 **`wifi`** is the WiFi link's own line, in the same words it has on a Heltec,
-with one state more: `stopped`, which is WiFi deliberately down because the cable
-carries. `wifi.ssid` and `wifi.pass` still do what they do, and `wifi` still
+with one state more: **off because the cable carries**, which is WiFi
+deliberately down — and, since task p1.31-91, down to the driver
+(*[The WiFi driver, off while the cable carries](#the-wifi-driver-off-while-the-cable-carries)*
+below). `wifi.ssid` and `wifi.pass` still do what they do, and `wifi` still
 scans; the board simply does not join while it has a cable.
 
 **`link`** is which of the two carries, the board's own connect and drop counts —
@@ -539,7 +541,8 @@ doing. **Cable first, WiFi fallback**, and there is no key for any of it:
 
 - the cable carries whenever it has a link **and** an address;
 - WiFi is started only while the cable cannot carry and `wifi.ssid` is set, and
-  is stopped when the cable carries again. **One interface is up at a time**, so
+  is stopped when the cable carries again — **the driver stopped**, not the link
+  merely dropped. **One interface is up at a time**, so
   there is one route and one set of name servers and no question of which link a
   packet took — falling back therefore takes as long as joining WiFi takes;
 - a cable with a link and no address is waited **30 seconds** before WiFi is
@@ -567,7 +570,6 @@ Neither is settable: this firmware sets no MAC on either link.
 
 A board with no Ethernet port prints neither of these lines and is unchanged.
 
-
 The name is handed to the network before the board asks for an address, so the
 first DHCP request already carries it. Two boards on one network are therefore
 two names in the router's list where they used to be one, which is what
@@ -575,6 +577,70 @@ two names in the router's list where they used to be one, which is what
 owner of two to look for. `mac unknown, name unknown` would mean the chip's
 address could not be read at all; the board then runs under the framework's own
 name, and the boot log says so in a line of its own.
+
+### The WiFi driver, off while the cable carries
+
+On a board with a cable port the WiFi driver is **not running** whenever the rule
+above does not want WiFi (task p1.31-91). Not disconnected — off: the station is
+taken out of `WIFI_STA`, which is `esp_wifi_stop()` and `esp_wifi_deinit()` under
+the Arduino core this firmware pins, so the driver's buffers are freed, its task
+is deleted and the radio is powered down. There are three states and `status`
+says which in words:
+
+```
+wifi      off, the cable carries; Twinoak is the fallback and the driver is stopped (0 connects, 0 drops), mac …, name …
+wifi      off, wifi.ssid is unset and the driver is stopped, mac …, name …
+wifi      connected to Twinoak, 192.168.1.20, rssi -61 dBm (1 connects, 0 drops), mac …, name …
+```
+
+- **off, the cable carries** — `wifi.ssid` is set, so there is a fallback, and
+  the cable is carrying, so it is not needed. This is an M7 on PoE in its normal
+  state.
+- **off, `wifi.ssid` is unset** — there is no network to join at all, so nothing
+  is started. A board on a cable needs only its token
+  ([`README.md`](../README.md), *Provisioning it*), and this is what such a board
+  reads for ever.
+- anything else — `connecting`, `connected`, `waiting to retry` — is the driver
+  running, which on this board means the cable could not carry.
+
+The driver comes up when the rule first wants WiFi (a cable unplugged, or a
+cable with a link and no address past the 30 seconds) and goes again ten seconds
+after the cable has its address back. The log says `wifi: the driver was
+started` and `wifi: the driver was stopped` at each.
+
+**`wifi` still scans on either.** A scan needs a driver, so the command borrows
+one: it starts the driver, scans, stops it again, and says so in one line above
+the state line —
+
+```
+> wifi
+scanning...
+  Twinoak                             ch  6   -61 dBm  wpa2
+1 network
+the driver was off, so it was started for this scan and stopped again
+wifi: off, the cable carries; Twinoak is the fallback and the driver is stopped (0 connects, 0 drops), mac …, name …
+```
+
+— and the board is left in exactly the state the command found it in: nothing is
+joined, nothing is dropped and the `link` line does not move. A board whose
+driver was already running is scanned as it always was, and prints no such line.
+
+**The board's name and address are on the line all the same.** Both are read out
+of the eFuse in `begin()`, which needs no driver
+(*[The `wifi` line of `status`](#the-wifi-line-of-status-and-the-name-on-the-network)*),
+so a router's lease list is still reached from a board that has never had its
+WiFi on. The name is handed to the station again before every start, because a
+change from `WIFI_OFF` to `WIFI_STA` is what puts it on the DHCP request.
+
+**A board with one network port is untouched** by all of this. Both Heltecs
+start their driver at boot and never stop it, `off, wifi.ssid is unset` is word
+for word the line it always was, and `wifi` prints what it always printed.
+
+**Bluetooth** is started by nothing, on any board — not by this repository, not
+by the MeshCore the firmware builds against, and not by the core's start-up — so
+there is nothing to turn off on a cable. `CONFIG_BT_ENABLED=y` is left in
+`sdkconfig.defaults` because it is the Arduino core's own default; having it in
+the build costs four bytes of static RAM and no heap (phase 1.32, task 92).
 
 ### The `stack` lines, and the command each one is in
 
@@ -658,7 +724,7 @@ in the order a board passes them (`src/platform/BootMarks.h`, task p1.32-92):
 |---|---|
 | `settings` | the settings store is open and nothing else has allocated |
 | `mesh` | the radio and MeshCore have begun - or the radio failed and they have not |
-| `wifi` | the link has been started, with whatever the WiFi driver took for it |
+| `wifi` | the link has been started, with whatever the WiFi driver took for it. On a board whose cable carries that is **nothing**: the driver is not started at all there (*[The WiFi driver, off while the cable carries](#the-wifi-driver-off-while-the-cable-carries)*), so `settings` less `wifi` on such a board is what MeshCore and the settings left, and not what WiFi took |
 | `uplink` | the uplink's first TLS handshake to meshmaster.dk is done |
 | `slot 1`, `slot 2` | that broker slot's first connect is done |
 
