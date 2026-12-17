@@ -34,11 +34,14 @@ table's classes in `Keys.cpp`. Not read: the library's loop, `Reported.cpp`, the
   `KeyClass::Console`; the revision is a hash of the report, so it needs no store and
   setting a password again does not move it; a number's bound is reported as the
   shortest decimal that reads back the same (7.8, not 7.800000190734863).
-- [ ] **[after the release] 78 costs 16.9 kB of RAM on both boards.** By the report's
+- [x] **[after the release] 78 costs 16.9 kB of RAM on both boards.** By the report's
   arithmetic a V3 with both broker slots up dips to about 38 000 bytes free at a
   handshake, against a floor of 16 384; nothing has measured it. The first board to
   take 0.7.9 should be one of Thomas's own with both slots up: `status`, `get
   mqtt.status`, and no slot left at *waiting-for-heap*.
+  Read on 16 December on Risskov (0.7.13): 38 172 free **at rest** with both slots and
+  10 828 at the least of its start. Phase 1.32 is what came of it: 92 measured these
+  buffers at 16 832 and 93 gave 10 240 of them back.
 - [ ] **[after the release] The bench list** of `docs/field.md` §10: nothing of this has
   been on the wire.
 - [ ] **[later] An ask over 2 048 bytes of names and values is refused whole,** with a

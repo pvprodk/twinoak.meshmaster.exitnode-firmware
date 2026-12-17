@@ -102,7 +102,11 @@ taken.
    row with anything after it.
 3. **The same reports, into a buffer.** The provider calls the `ConsoleHost` functions the
    console calls, with a bounded in-memory `Stream`. No report is edited and none learns
-   who asked. The buffer is static. `get` prints a secret as `set` or `unset`, as on the
+   who asked. Since pile 1.32 a board's static RAM is held by a rail and the uplink's
+   calls share one buffer (`g_replyBody` in `AgentClient.cpp`, task p1.32-93's report for
+   why that is safe): the capture uses a buffer that already exists where no call is in
+   flight, and a new one is recorded in `tools/ram-figures.json` with its reason in the
+   same commit. `get` prints a secret as `set` or `unset`, as on the
    cable, and a test reads the captured bytes for the values of every `Secret` key.
 4. **Run from the provider's own loop,** not from inside the heartbeat (`AgentLoop.h`'s
    note on `onSettingsReply`), and never while a job is in flight: an ask waits for the job
@@ -139,7 +143,7 @@ taken.
 - [ ] `reboot`: no restart before a 200, none on a 404, none while an update is in hand (tests, behind the platform's seam).
 - [ ] No secret's value is in a captured `get` (the test's name).
 - [ ] The report has deliverable 8's figures, or names them under *Not verified here*.
-- [ ] `pio test -e native` green, every board builds, the frame rail and the library's host rail (`tools/check-library-host.py`) green, CI green.
+- [ ] `pio test -e native` green, every board builds, the frame rail, the RAM rail (`tools/check-ram.py`) and the library's host rail (`tools/check-library-host.py`) green, CI green.
 
 ## Out of scope
 

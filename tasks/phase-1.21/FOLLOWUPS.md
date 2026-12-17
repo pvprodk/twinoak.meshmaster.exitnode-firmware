@@ -67,7 +67,9 @@ The first item of this file is ticked on it: real repeaters take the packet.
 
 ## A result the server will not take (24 November)
 
-- [ ] **[next, offered] One result the server refuses holds every result behind it.**
+- [x] **[next, offered] One result the server refuses holds every result behind it.**
+  (Ticked 17 December: task p1.22-72 took it. `agent/JobRunner.h` has *Results the
+  server refused (task p1.22-72)*. The code under it was not read.)
   `JobRunner::flushResults` (`lib/agent-core/src/JobRunner.cpp` ~L2242–2275) posts the kept
   results oldest first and returns at the first post that fails, and a result that was *not
   taken* is kept and sent again. `IUplink::postJobResult` answers yes or no, so the server's

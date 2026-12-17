@@ -70,7 +70,7 @@ itself 30 minutes after a person started it.
 ## Deliverables
 
 1. **The ring's size is the board's.** 4 096 bytes of static RAM on a board without PSRAM,
-   as now. On a board with PSRAM (Heltec V4, ThinkNode M7) 64 kB taken from PSRAM at start,
+   as now, so a V3's figure in `tools/ram-figures.json` does not move for it. On a board with PSRAM (Heltec V4, ThinkNode M7) 64 kB taken from PSRAM at start,
    and 4 096 static with one warn line if that cannot be had. `LogRing` stays
    host-portable: it is handed its storage. `dump` on the cable prints what the ring
    holds, and `docs/console.md` says how much that is on each board.
@@ -112,7 +112,7 @@ itself 30 minutes after a person started it.
 - [ ] On the native build of a board with no PSRAM the ring is 4 096 bytes and static; with PSRAM, 64 kB and not from the internal heap (the test's name, behind the seam).
 - [ ] The rail of deliverable 7 fails on a planted include.
 - [ ] The report has deliverable 8's figures, or names them under *Not verified here*.
-- [ ] `pio test -e native` green, every board builds, the frame rail and the library's host rail (`tools/check-library-host.py`) green, CI green.
+- [ ] `pio test -e native` green, every board builds, the frame rail, the RAM rail (`tools/check-ram.py`) and the library's host rail (`tools/check-library-host.py`) green, CI green.
 
 ## Out of scope
 

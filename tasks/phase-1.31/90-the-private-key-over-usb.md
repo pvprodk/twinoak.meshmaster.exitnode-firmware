@@ -67,7 +67,7 @@ and nowhere else**.
 - [ ] After a `set`, the heartbeat's public key is the old one until a restart and the new one after it (test, behind the seam).
 - [ ] `get`, the settings report, an ask from the server, `erase confirm` and task 88's path each leave the key alone (the tests' names).
 - [ ] The typed key is echoed as asterisks and is in no log line (test), and the rail fails on a planted log call.
-- [ ] `pio test -e native` green, every board builds, the frame rail and the library's host rail (`tools/check-library-host.py`) green, CI green.
+- [ ] `pio test -e native` green, every board builds, the frame rail, the RAM rail (`tools/check-ram.py`) and the library's host rail (`tools/check-library-host.py`) green, CI green.
 
 ## Out of scope
 

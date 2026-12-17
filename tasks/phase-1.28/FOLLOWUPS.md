@@ -36,8 +36,10 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
 - [ ] **[after an update] The two columns on meshview.dk** (task 85), and both broker
   slots connected on the board that got it first: MeshMapper's broker has not been seen
   to take a token whose `client` does not begin `meshcore/`.
-- [ ] **[after an update] The heap of a V3 with both broker slots up** on 0.7.9 and
+- [x] **[after an update] The heap of a V3 with both broker slots up** on 0.7.9 and
   after (78's 16.9 kB): nothing has been read after an hour.
+  Read on 16 December (0.7.13): 39 896 free a quarter of an hour after a start. Phase
+  1.32's follow-ups have it.
 - [ ] **[next] Tasks 72 to 74 are not reviewed line by line.**
 
 ## Review of 81 to 85 (9 December, from the reports; the code was not read)
@@ -103,8 +105,9 @@ a manifest of three images as it is (read at e565b1d).
   as `out/84-release-notes-rehearsal.md` does, but for the version and the hashes.
 - [ ] **[later] `kMaxManifestBytes` is 4 096** and a manifest of three boards is about
   2 700 bytes: room for a fourth board and not a fifth.
-- [ ] **[next] `docs/observer.md` and `docs/console.md` say *both boards*** about the
+- [x] **[next] `docs/observer.md` and `docs/console.md` say *both boards*** about the
   broker slots. Three have the same answer.
+  Task 94 (phase 1.32) reworded them: neither file has the words on 17 December.
 - The sheet is `docs/field.md` §11: ten steps, 40 boxes, none ticked by anybody.
 
 **85, a firmware and a client.** No deviation. The status message's `firmware_version`

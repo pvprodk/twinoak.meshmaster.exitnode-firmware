@@ -36,6 +36,12 @@ a limited time, a shorter interval while somebody is asking, and a restart. Thom
 we should add these."* The key: asked for in his words above. WiFi and BLE: he asked
 whether a task is needed. Task 91 is the answer for WiFi, and its row can be dropped.
 
+**Added on 17 December: task 95.** Pile 1.32 made a V3 take one TLS handshake at a time,
+except that an uplink call over the open connection does not wait. Risskov's log of
+16 December has such a call inside a slot's handshake, on the reconnect that took its
+heap to 2 740 bytes (phase 1.32's follow-ups). To *every uplink call waits for a slot's
+handshake on such a board, 15 seconds at most*, Thomas: *"yes, do that"*.
+
 **Chosen by me, his to change before the run:**
 
 - **The list answered for the server:** `status`, `mesh`, `server`, `jobs`, `sessions`,
@@ -57,6 +63,7 @@ whether a task is needed. Task 91 is the answer for WiFi, and its row can be dro
 | 89 | [the-log-is-followed](89-the-log-is-followed.md) | 88 | new lines posted after each heartbeat while the reply says `follow`, lines lost counted, a 64 kB ring where there is PSRAM |
 | 90 | [the-private-key-over-usb](90-the-private-key-over-usb.md) | 88 | `get prv.key` and `set prv.key` on the cable only, interchangeable with MeshCore's, and how to move an exit node to a new board |
 | 91 | [wifi-off-while-the-cable-carries](91-wifi-off-while-the-cable-carries.md) | — | an M7 on a cable with its WiFi driver stopped, and what Bluetooth costs the build, in the report |
+| 95 | [every-uplink-call-takes-its-turn](95-every-uplink-call-takes-its-turn.md) | — | on a board without PSRAM no uplink call runs inside a slot's handshake, 15 seconds at most and then it goes; the calls of a job listed with what each can wait |
 
 ```powershell
 .\tasks\run-all.ps1 -Phase '1.31'
@@ -64,9 +71,10 @@ whether a task is needed. Task 91 is the answer for WiFi, and its row can be dro
 
 ## Before the run (Thomas)
 
-- **Pile 1.32 first, and its release on a V3.** Tasks 88 and 89 add buffers, and a V3 on
-  0.7.13 has no room for them (Risskov, 16 December: 39 000 bytes free with both slots
-  up, 10 828 at the least of its start).
+- **Pile 1.32's release on a V3 first, and Risskov's paste read.** It ran on 16 December
+  and gave a V3 about 33 000 bytes back by arithmetic. Tasks 88 and 89 add buffers, and
+  whether there is room for them is what `status` on Risskov says (phase 1.32's
+  follow-ups).
 - **That release's own pull request merged,** as before every pile after a release.
 - **Nothing of meshmaster.dk has to be there first.** The shapes are in both piles' task
   files in the same words, the fixtures wait ahead if they must, and a server that does
@@ -74,7 +82,7 @@ whether a task is needed. Task 91 is the answer for WiFi, and its row can be dro
 
 ## Models
 
-- **Opus**: 88, 89, 90, 91.
+- **Opus**: 88, 89, 90, 91, 95.
 
 ## Afterwards (Thomas)
 

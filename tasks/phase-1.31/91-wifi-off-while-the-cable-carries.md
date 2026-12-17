@@ -42,9 +42,8 @@ This task turns the driver off whenever the rule says WiFi is not wanted.
 7. **BLE, in the report only.** Where it was checked that nothing starts the controller on
    any board (this repository, MeshCore at the pin, the core's start-up), and what
    `CONFIG_BT_ENABLED=y` costs in image size and in free heap at rest. It is not changed
-   here: it is every board's build, and a follow-up says whether it is worth a task. If
-   pile 1.32's task 93 has already taken it out of the build, the report says so and
-   nothing more.
+   here. Pile 1.32 has since measured it (task 92's report): nothing starts it, and
+   having it in the build costs 4 bytes of RAM. The report repeats that and no more.
 8. **Docs**: `docs/console.md`, `README.md` (the M7's paragraph), `CHANGELOG.md`.
 
 ## Acceptance criteria
@@ -54,7 +53,7 @@ This task turns the driver off whenever the rule says WiFi is not wanted.
 - [ ] `test/test_link` and `test/test_hostname` green and unedited.
 - [ ] The two Heltec images are the size they were (the figures).
 - [ ] The report's *Not verified here* has: the current an M7 draws on a cable before and after, and its temperature, which need the board.
-- [ ] `pio test -e native` green, every board builds, the frame rail and the library's host rail (`tools/check-library-host.py`) green, CI green.
+- [ ] `pio test -e native` green, every board builds, the frame rail, the RAM rail (`tools/check-ram.py`) and the library's host rail (`tools/check-library-host.py`) green, CI green.
 
 ## Out of scope
 
