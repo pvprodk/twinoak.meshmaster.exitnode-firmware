@@ -269,7 +269,11 @@ const char kRouteFloodPayload[] = "{\"scope\":\"dk-jylland\"}\n";
 // Every one of them is the line its task carries word for word; the two that are built from
 // another file - the heartbeat and the whole reply - are `AgentHeartbeat.json` with the member
 // appended and `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings`,
-// which is how the update's pair and the settings' were written here before them.
+// which is how the update's pair and the settings' were written here before them. The whole
+// reply's `pollIntervalS` is **15** and not the 30 of every other reply fixture, because the
+// contract's own sentence is that the interval is 15 while an ask is out - which is what
+// meshmaster.dk's copy of this file carries (task p4.63-291, landed 17 December; see the report
+// and this pile's FOLLOWUPS.md).
 const char kHeartbeatConsole[] =
     "{\"commands\":[\"status\",\"mesh\",\"server\",\"jobs\",\"sessions\",\"errors\",\"reboots\",\"dump\","
     "\"update\",\"get\",\"get mqtt.status\",\"reboot\"]}\n";
@@ -280,7 +284,7 @@ const char kConsoleResult[] =
     "\"cut\":false}\n";
 const char kHeartbeatReplyConsole[] =
     "{\"serverTime\":\"2026-09-23T14:00:01Z\",\"budget\":{\"maxTransactionsPerMinute\":2,"
-    "\"minGapSeconds\":20},\"pollIntervalS\":30,\"jobsWaiting\":true,"
+    "\"minGapSeconds\":20},\"pollIntervalS\":15,\"jobsWaiting\":true,"
     "\"console\":{\"ask\":{\"id\":31,\"command\":\"status\"}}}\n";
 const char kAgentHeartbeatConsole[] =
     "{\"agentVersion\":\"0.3.1\",\"transport\":\"onboard\",\"at\":\"2026-09-23T14:00:00Z\","

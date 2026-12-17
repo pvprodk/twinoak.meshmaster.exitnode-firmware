@@ -481,8 +481,10 @@ TEST(ConsoleReplyMember, TheWaitingFixtureReadsIntoTheStructFieldForField) {
   char err[128] = {0};
   ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
   EXPECT_STREQ("2026-09-23T14:00:01Z", r.serverTime);
-  EXPECT_EQ(30, r.pollIntervalS);
-  EXPECT_TRUE(r.jobsWaiting) << "a console ask changes neither pollIntervalS nor jobsWaiting";
+  EXPECT_EQ(15, r.pollIntervalS)
+      << "the contract's own interval while an ask is out, which is what meshmaster.dk's copy of "
+         "this fixture carries";
+  EXPECT_TRUE(r.jobsWaiting) << "an ask is no reason to hold back the work that waits";
   ASSERT_TRUE(r.hasConsole);
   EXPECT_FALSE(r.consoleRefused);
   ASSERT_TRUE(r.console.hasAsk);

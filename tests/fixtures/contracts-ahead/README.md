@@ -20,6 +20,17 @@ it ran, written here **from the line the task carries** so that this side can be
 built and tested against the same bytes. The two repositories' piles run at the
 same time, and neither waits for the other.
 
+**The console's six were compared on 17 December, before any release.** meshmaster.dk's pile
+4.63 landed that day (`df4ae5d`, its task p4.63-291) while task p1.31-88 waited for the release's
+own pull request, and the six copied files were read from its `master` and compared with the six
+here. **Five are the same bytes.** `HeartbeatReplyConsole.json` was not: it had been written in
+`HeartbeatReplySettings.json`'s shape, which carries `pollIntervalS` 30, where the contract's own
+sentence - *while an ask is out the reply's `pollIntervalS` is 15* - and the copied file both say
+15. The waiting file and the two tests that hold it were corrected to the copied bytes, so all six
+now agree. The sync itself is still the next pile's (`tasks/phase-1.31/FOLLOWUPS.md`): bringing the
+set across also brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample, which are
+that task's to point at the copied tree.
+
 `tools/sync-fixtures.ps1` does not touch this directory and
 [`MANIFEST.txt`](../contracts/MANIFEST.txt) does not list it. The copied tree is
 the contract and stays the contract: when the other side lands,
@@ -40,7 +51,7 @@ first item of the pile's `FOLLOWUPS.md`.
 | `AgentHeartbeatConsole.json` | the same, **nesting** `HeartbeatConsole.json`: `AgentHeartbeat.json` with the member appended, as the update's and the settings' pairs are | task p4.63-291 |
 | `ConsoleReply.json` | task p1.31-88, the `console` member of a heartbeat's reply, **nesting** `ConsoleAsk.json` | task p4.63-291 |
 | `ConsoleAsk.json` | the ask itself: an id and one of the board's own lines | task p4.63-291 |
-| `HeartbeatReplyConsole.json` | the whole reply, **nesting** `ConsoleReply.json`; written in `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings` | task p4.63-291 |
+| `HeartbeatReplyConsole.json` | the whole reply, **nesting** `ConsoleReply.json`; written in `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings`, and `pollIntervalS` 15, which is the contract's interval while an ask is out | task p4.63-291 |
 | `ConsoleResult.json` | task p1.31-88, the one result: `POST /agent/v1/console/{id}/result` | task p4.63-291 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and

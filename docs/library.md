@@ -1568,7 +1568,7 @@ report by name while the exit node stays on the air.
 
 ### 6.7 `IConsoleProvider` — what your console would print, asked for (optional)
 
-Since `0.7.14`. A person on meshmaster.dk may ask an exit node **what its console
+Since `0.7.15`. A person on meshmaster.dk may ask an exit node **what its console
 would print for one line**, and read the answer on its page. It is not a console:
 the unit offers the list of lines it answers, the server may only ask for one of
 them, and nothing is parsed from the server at all.

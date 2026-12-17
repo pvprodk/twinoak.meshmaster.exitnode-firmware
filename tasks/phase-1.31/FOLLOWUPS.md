@@ -21,11 +21,15 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   nothing: its tasks added no global (phase 1.32, task 92).
 
 - [ ] **[next] The console's six fixtures wait** in `tests/fixtures/contracts-ahead/`:
-  meshmaster.dk's pile 4.63 had not run when 88 did, so they were written here from the
-  task's own line. At the next sync compare each with the copied file **byte for byte** -
-  `AgentHeartbeatConsole.json` and `HeartbeatReplyConsole.json` first, which are this end's
-  reading of the contract and not a line of it - then point the tests at
-  `tests/fixtures/contracts/` and delete the waiting ones.
+  meshmaster.dk's pile 4.63 had not run when 88 was written, so they were written here from the
+  task's own line. **The comparison itself is done** - that pile landed on 17 December (`df4ae5d`)
+  while 88 waited for the release's pull request, five of the six are the copied bytes exactly, and
+  the sixth, `HeartbeatReplyConsole.json`, was corrected here to the copied file (`pollIntervalS`
+  15, not the 30 of the settings sibling it was shaped from; task 88's report, section 6). What is
+  left is the sync: `tools/sync-fixtures.ps1 -Commit master`, point the tests at
+  `tests/fixtures/contracts/` and delete the waiting ones. 88 did not run it because the set also
+  brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample across, and those two
+  are that task's to repoint.
 
 ## Review of 95 (17 December, from the report; the code was not read)
 
