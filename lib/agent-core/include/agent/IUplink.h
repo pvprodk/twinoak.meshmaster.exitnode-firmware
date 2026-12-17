@@ -11,14 +11,15 @@
 // `POST /agent/v1/jobs/{id}/extend` and `POST /agent/v1/jobs/{id}/progress`, for a job that runs
 // past its lease and wants to say so. Nothing on the Heltec calls them yet.
 //
-// **Four calls have a body here and are not pure interface**: `postUpdateResult`, the result of
+// **Five calls have a body here and are not pure interface**: `postUpdateResult`, the result of
 // an update the server asked for (task p1.15-61), `postSettingsReport` and `postSettingsResult`,
 // the two things a consumer whose settings may be set from the server sends back (task p1.25-77),
-// and `postConsoleResult`, what a board's console printed for a line the server asked for (task
-// p1.31-88). A consumer that has none of those providers implements none of the four, compiles
-// unchanged and is never asked - the loop makes each call only for a consumer that gave it the
-// provider it belongs to. It is the one way to add a call to this seam without breaking every tree
-// that pins it (docs/library.md §10).
+// `postConsoleResult`, what a board's console printed for a line the server asked for (task
+// p1.31-88), and `postConsoleLog`, the new lines of a log a person is following (task p1.31-89).
+// A consumer that has none of those providers implements none of the five, compiles unchanged and
+// is never asked - the loop makes each call only for a consumer that gave it the provider it
+// belongs to. It is the one way to add a call to this seam without breaking every tree that pins
+// it (docs/library.md §10).
 
 #pragma once
 
@@ -217,6 +218,37 @@ class IUplink {
     (void)body;
     (void)len;
     notFound = false;
+    refused = false;
+    return false;
+  }
+
+  // POST /agent/v1/console/log (task p1.31-89): the new lines of this board's log, as
+  // `mm::writeConsoleLog` wrote them, after a heartbeat whose reply said `follow` and at no other
+  // time. There is no id in the route: the token says which exit node it is.
+  //
+  // True is the 200 - **taken**, and the next post starts after these lines. The two other
+  // answers are false with a flag, and neither is a failure to back off from:
+  //
+  //   - `notFollowing` is the 409: **nobody is following**, which ends the follow exactly as a
+  //     reply without `follow` ends it.
+  //   - `refused` is the 400: a field over its bound, named, with nothing stored. These lines are
+  //     dropped and counted as lost, because the same bytes would earn the same 400.
+  //
+  // False three times is a post that did not go through, and then the **same lines go again** at
+  // the next heartbeat's turn while the ring still holds them; what it no longer holds is counted
+  // in the next post's `lost`.
+  //
+  // **An implementation of this one writes no log line of its own for a post that was taken**, at
+  // any level (task p1.31-89, deliverable 5): a line about the post is a line to post, and a board
+  // at `debug` would otherwise follow its own following for ever. `src/agent/AgentClient.cpp` is
+  // the one here and it is quiet on this route by that rule.
+  //
+  // **Defaulted on purpose**, as the four above are: a consumer with no `ILogFollower` is never
+  // asked to make this call, so it need not implement it and its tree compiles unchanged.
+  virtual bool postConsoleLog(const char* body, size_t len, bool& notFollowing, bool& refused) {
+    (void)body;
+    (void)len;
+    notFollowing = false;
     refused = false;
     return false;
   }

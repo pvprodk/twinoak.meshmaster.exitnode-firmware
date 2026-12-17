@@ -120,6 +120,18 @@ class AgentClient : public IUplink, private uplink::Transport {
   // path as every other call. `notFound` is the one 404 - the ask has ended - and `refused` the 400
   // a field over its bound earns; both are answers and not failures to back off from.
   bool postConsoleResult(long long askId, const char* body, size_t len, bool& notFound, bool& refused) override;
+  // POST /agent/v1/console/log (task p1.31-89): the new lines of this board's log while a person
+  // is following it. The exit node's own route with no id in it - the token says which board -
+  // and down the same path as every other call. `notFollowing` is the 409 of a follow that has
+  // ended and `refused` the 400 a field over its bound earns; both are answers and not failures.
+  //
+  // **This one is quiet** (task p1.31-89, deliverable 5): it writes no log line of its own for a
+  // post that was taken, at any level, and the per-call line `request()` writes at debug is not
+  // written for it either - a line about this post is a line this post would have to carry, and a
+  // board at `log.level debug` would follow its own following for ever. The follower writes one
+  // warn line when a follow has begun to fail and one info line when it is getting through again,
+  // and those two are the whole of what the log says about it (src/console/Followed.h).
+  bool postConsoleLog(const char* body, size_t len, bool& notFollowing, bool& refused) override;
 
   // ---- the firmware routes (task p1.15-59) ---------------------------------------------------
   //
@@ -268,6 +280,9 @@ class AgentClient : public IUplink, private uplink::Transport {
   AgentConfig config_;
   bool hasConfig_ = false;
   uint32_t memoryFailures_ = 0;
+  // While this is set, `request()` writes none of its three per-call lines: the route it is set
+  // for is the followed log's, whose every line would be a line to post (task p1.31-89).
+  bool quiet_ = false;
 
   // The kept connection: the client is made at a handshake and deleted when the connection is
   // gone, so that every handshake starts from a client with no history (its last error, the root

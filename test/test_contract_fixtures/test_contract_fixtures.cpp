@@ -297,6 +297,23 @@ const char kAgentHeartbeatConsole[] =
     "\"console\":{\"commands\":[\"status\",\"mesh\",\"server\",\"jobs\",\"sessions\",\"errors\","
     "\"reboots\",\"dump\",\"update\",\"get\",\"get mqtt.status\",\"reboot\"]}}\n";
 
+// And the log's three (task p1.31-89; meshmaster.dk's task p4.63-293, which had not landed on that
+// repository's `master` when this one ran): one post of a followed log, and the two members the
+// follow adds a field to. Every one of them is the line its task carries word for word. The two
+// members are **variants** and not new envelopes - `HeartbeatConsole.json` with `log` and
+// `ConsoleReply.json`'s shape with `follow` - so they nest in nothing and nothing nests them.
+//
+// **All three were compared with the generated file** on 17 December, off that repository's own
+// task branch rather than its `master` (the clone beside this one), and all three are the same
+// bytes. The sync still has to happen when 293 lands, because a branch is not a contract.
+const char kConsoleLog[] =
+    "{\"at\":\"2026-12-16T17:40:12Z\",\"run\":2863311530,\"first\":1841,\"lost\":12,"
+    "\"text\":\"[17:39:58] D sample line one\\r\\n[17:40:01] I sample line two\\r\\n\"}\n";
+const char kHeartbeatConsoleLog[] =
+    "{\"commands\":[\"status\",\"mesh\",\"server\",\"jobs\",\"sessions\",\"errors\",\"reboots\",\"dump\","
+    "\"update\",\"get\",\"get mqtt.status\",\"reboot\"],\"log\":true}\n";
+const char kConsoleReplyFollow[] = "{\"follow\":true}\n";
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
     {"HeartbeatConsole.json", kHeartbeatConsole},
@@ -305,6 +322,9 @@ const std::vector<Waiting> kWaiting = {
     {"ConsoleAsk.json", kConsoleAsk},
     {"HeartbeatReplyConsole.json", kHeartbeatReplyConsole},
     {"ConsoleResult.json", kConsoleResult},
+    {"ConsoleLog.json", kConsoleLog},
+    {"HeartbeatConsoleLog.json", kHeartbeatConsoleLog},
+    {"ConsoleReplyFollow.json", kConsoleReplyFollow},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {

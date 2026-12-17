@@ -693,6 +693,17 @@ from MeshMaster*. Two lines of the log say what was asked and what it came to, a
 never a byte of what was printed
 ([`docs/console.md`](docs/console.md#asked-from-meshmaster)).
 
+And it can **follow the board's log**. While a person has the page open, the
+lines the port is printing arrive there a few seconds behind, whole lines and
+oldest first, out of the same ring `dump` prints - 4 kB of it on a Heltec V3 and
+64 kB in PSRAM on a V4 or an M7. It is the board's own log and nothing collected
+for the server: the same bytes, the same redaction, a typed password already
+stars. Nothing is sent while nobody is watching, a board printing faster than the
+posts go out says how many lines were **lost** rather than inventing them, and a
+post that was taken writes no line of its own at any level - a line per post
+would be a line to post
+([`docs/console.md`](docs/console.md#followed-from-meshmaster)).
+
 What the page will *not* show is anything the mesh said: a message is counted
 under `overheard` and dropped unread. The console's **`tx`** is the other half
 of it — it counts one packet per transaction and nothing else, so `jobs` and
@@ -831,8 +842,11 @@ reading.
   another greps the modules it passes through for the NVS and file APIs); the
   serial log redacts as the .NET agent does, and `log.frames on` prints a login
   that carries a password, and a `password` line and its echo, with their
-  bodies as `*` (`lib/agent-core/include/agent/Credentials.h`). `dump` prints the log ring, which
-  holds the bytes the port already printed and no others. Flash encryption is
+  bodies as `*` (`lib/agent-core/include/agent/Credentials.h`). `dump` prints the log ring, and
+  a log followed from MeshMaster sends out of that same ring and nothing else (a
+  grep rail holds the file that writes a post away from the mesh, the settings
+  store and the credentials): both hold the bytes the port already printed and no
+  others. Flash encryption is
   documented as the owner's choice, not assumed.
 - **Nothing the mesh says is logged as text.** Overheard channel and contact
   messages are counted and dropped, never printed; an advert's name is read on

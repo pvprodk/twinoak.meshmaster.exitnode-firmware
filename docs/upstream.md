@@ -205,11 +205,13 @@ the copied tree and the waiting file is deleted. It is an item of the pile's
 agree on, and the point of writing the line down twice is to find it before a
 release and not after.
 
-**It has happened once.** Six envelopes waited for meshmaster.dk's tasks 239 and
-244 — the neighbours result with its count, and the update's five — and the sync
-of 19 November brought all six, the same bytes as the lines that had waited. The
-tests read them from the copied tree and the waiting directory is empty today;
-its README says what to do with the next one.
+**It has happened, and it is happening.** Ten envelopes waited for
+meshmaster.dk's tasks 239 and 244 — the neighbours result with its count, and the
+update's five — and pile 1.20's four, and every one of those syncs brought the
+same bytes as the line that had waited. **Ten are waiting again today**: the
+console's six, the followed log's three and the `route.flood` payload, for that
+repository's tasks 291, 293 and 282. Its README is the list, and the pile's
+`FOLLOWUPS.md` holds the sync that ends it.
 
 ## Reading the firmware you build against
 

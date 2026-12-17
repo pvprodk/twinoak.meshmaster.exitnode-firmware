@@ -31,6 +31,16 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample across, and those two
   are that task's to repoint.
 
+- [ ] **[next] The followed log's three fixtures wait** in the same place
+  (`ConsoleLog.json`, `HeartbeatConsoleLog.json`, `ConsoleReplyFollow.json`): meshmaster.dk's
+  task p4.63-293 was still on a branch when 89 ran, so they were written here from the task's
+  own line. **They were compared off that branch** - the clone beside this repository - and all
+  three are the same bytes as the files it generates; `HeartbeatConsoleLog.json` moved to get
+  there, from the contract's three-line sample of commands to this board's twelve with `log`
+  appended. A branch is not a contract, so the comparison against `master` is still owed, and
+  then the sync with the console's six above - the same single run of
+  `tools/sync-fixtures.ps1 -Commit master` brings all ten across.
+
 ## Review of 95 (17 December, from the report; the code was not read)
 
 Merged as #110 after 63 minutes, run alone (`-From 95`). 1 186 cases green, three boards

@@ -385,7 +385,12 @@ int AgentClient::request(Root root, const char* method, const char* path, const 
 
   const uplink::Attempt a = line_.call(*this, root, clock_->now());
   const uplink::Counters& c = line_.counters();
-  if (line_.lastReopened()) {
+  // What the call did to the connection, in one line - except on the followed log's route,
+  // where a line about the call is a line the next call has to carry (task p1.31-89): the
+  // counters still count it, `status` still prints them, and the log says nothing.
+  if (quiet_) {
+    // nothing: the three lines below would be lines to post
+  } else if (line_.lastReopened()) {
     LOG_I("uplink: the kept connection was dead under the request; reopened inside the call (handshake %lu, call %lu)",
           static_cast<unsigned long>(c.handshakes), static_cast<unsigned long>(c.calls));
   } else if (line_.lastHandshook()) {
@@ -907,6 +912,37 @@ bool AgentClient::postConsoleResult(long long askId, const char* requestBody, si
     return false;
   }
   LOG_I("server: the result of the console ask %lld was taken (%u byte(s))", askId, static_cast<unsigned>(len));
+  return true;
+}
+
+// POST /agent/v1/console/log (task p1.31-89, meshmaster.dk's docs/dev/exit-node-console.md): the
+// new lines of this board's log, as `mm::writeConsoleLog` wrote them from src/console/Followed.h,
+// after a heartbeat whose reply said `follow`. No id in the route - the token says which exit
+// node this is - and two answers stop the posting without being failures: the 409 of a follow
+// nobody is watching any more, and the 400 of a field over its bound, which the same bytes would
+// earn again.
+//
+// **Not one log line comes out of this call** (deliverable 5), whatever it answers: no line here,
+// and none of `request()`'s three per-call lines either, because the route carries the log itself
+// and a board at `debug` would otherwise follow its own following. What a person reads instead is
+// the follower's two lines - one warn when a follow has begun to fail, one info when it is
+// getting through again - and the `uplink` line of `status`, whose counters count these calls
+// like any other.
+bool AgentClient::postConsoleLog(const char* requestBody, size_t len, bool& notFollowing, bool& refused) {
+  notFollowing = false;
+  refused = false;
+  size_t bodyLen = 0;
+  Call c;
+  quiet_ = true;
+  const bool reached = call("POST", "/agent/v1/console/log", requestBody, len, g_jobReply, sizeof g_jobReply,
+                           bodyLen, c);
+  quiet_ = false;
+  if (!reached) return false;
+  if (!c.ok) {
+    notFollowing = c.httpStatus == 409;
+    refused = c.httpStatus == 400;
+    return false;
+  }
   return true;
 }
 

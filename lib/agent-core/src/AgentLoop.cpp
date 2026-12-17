@@ -183,6 +183,12 @@ void AgentLoop::loop() {
     doJobs();
     return;
   }
+  // And the followed log's turn, **after the claim's work** (task p1.31-89, deliverable 4): a
+  // person watching a log can wait a pass and a job cannot, so the posts come after the claim
+  // above and not before it. One post a pass, at most `kLogPostsPerHeartbeat` after one
+  // heartbeat, and only while a reply has said somebody is following - a board nobody follows
+  // offers nothing here and this costs it one call of the follower.
+  if (logPostsLeft_ > 0 && doConsoleLog()) return;
   // The oldest pending entry carries the moment it was heard, so how long a batch has waited is
   // a fact about the ring and needs no timer of its own.
   const uint32_t waited = ring_.empty() ? 0 : now - ring_.at(0).heardAtMillis;
@@ -307,7 +313,14 @@ void AgentLoop::buildHeartbeat(Heartbeat& hb) {
   hb.console = nullptr;
   if (consoleProvider_ != nullptr) {
     console_ = HeartbeatConsole();
-    if (consoleProvider_->describeConsole(console_)) hb.console = &console_;
+    if (consoleProvider_->describeConsole(console_)) {
+      // And whether this board's log can be followed (task p1.31-89): the **loop** writes that
+      // field and not the console's provider, because it is the follower that knows - and the
+      // contract puts it inside this member, so a board that writes no commands is never followed
+      // either.
+      console_.log = logFollower_ != nullptr && logFollower_->canFollowLog();
+      hb.console = &console_;
+    }
   }
 }
 
@@ -516,10 +529,51 @@ bool AgentLoop::doHeartbeat() {
     }
     consoleDue_ = true;
   }
+  // And what it said about a person following the log (task p1.31-89): a state, read from every
+  // reply. A member this agent could not read says **nothing** about it - the follow is left as
+  // it was and the next reply decides - where an absent member is the server saying nobody is
+  // following. No line is logged here, at any level: a line about a follow is a line to post.
+  // And it is heard **only where this heartbeat said it could be followed**: a board with no
+  // console provider writes no member at all, and one whose follower answered no wrote no `log`
+  // inside it - a reply that says `follow` to either is a reply to a question that was not asked,
+  // and nothing of it is acted on.
+  if (logFollower_ != nullptr && hb.console != nullptr && hb.console->log) {
+    if (!reply.consoleRefused) logFollower_->onFollowLog(reply.hasConsole && reply.console.follow);
+    logPostsLeft_ = kLogPostsPerHeartbeat;
+  }
   LOG_D("server: heartbeat reply: serverTime %s, budget %d/min gap %d s, poll %d s, jobs waiting %s",
         reply.serverTime, reply.budget.maxTransactionsPerMinute, reply.budget.minGapSeconds, reply.pollIntervalS,
         reply.jobsWaiting ? "yes" : "no");
   succeeded();
+  return true;
+}
+
+bool AgentLoop::doConsoleLog() {
+  if (logFollower_ == nullptr) {
+    logPostsLeft_ = 0;
+    return false;
+  }
+  const char* body = nullptr;
+  size_t len = 0;
+  if (!logFollower_->logToPost(body, len) || body == nullptr || len == 0) {
+    logPostsLeft_ = 0;  // nothing to send: nothing more is asked of the follower this heartbeat
+    return false;
+  }
+  logPostsLeft_--;
+  bool notFollowing = false;
+  bool refused = false;
+  const bool ok = meter_.spend(len, [&] { return server_->postConsoleLog(body, len, notFollowing, refused); });
+  logFollower_->onLogPosted(ok, notFollowing, refused);
+  // **Nothing is logged here, whatever the answer** (task p1.31-89, deliverable 5): the one warn
+  // line a follow that has begun to fail earns, and the one info line when it is getting through
+  // again, are the follower's - it is the thing that knows which of the two this is. A line per
+  // post, at any level, would be a line to post, and a board at `debug` would follow its own
+  // following.
+  //
+  // Only a post that was **taken** earns another this heartbeat. A 409 has ended the follow, a
+  // 400 would earn the same 400 for the next lines as often as they were offered, and a call that
+  // did not go through is one to make again at the next heartbeat's turn and not four times now.
+  if (!ok) logPostsLeft_ = 0;
   return true;
 }
 

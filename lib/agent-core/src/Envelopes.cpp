@@ -266,6 +266,13 @@ size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap) {
       w.string(c.commands[i] == nullptr ? "" : c.commands[i]);
     }
     w.endArray();
+    // And whether this build can have its log followed (task p1.31-89): written only when it
+    // can, because the contract's `log` is absent from any other board and a `false` would be
+    // a byte every board that cannot sends for ever.
+    if (c.log) {
+      w.key("log");
+      w.boolean(true);
+    }
     w.endObject();
   }
   w.endObject();
@@ -382,6 +389,28 @@ size_t writeConsoleResult(const ConsoleResult& result, char* out, size_t cap) {
   w.string(result.output, result.outputLen);
   w.key("cut");
   w.boolean(result.cut);
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeConsoleLog(const ConsoleLog& log, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("at");
+  writeTime(w, log.at);
+  // The three numbers of the contract, every one of them written: a page reads a restart off
+  // `run`, puts the lines in order by `first` and draws the gap `lost` names.
+  w.key("run");
+  w.integer(static_cast<long long>(log.run));
+  w.key("first");
+  w.integer(static_cast<long long>(log.first));
+  w.key("lost");
+  w.integer(static_cast<long long>(log.lost));
+  // The lines as the port printed them, through the one escaping rule this writer has - a log
+  // line ends in CR LF, so `\r` and `\n` are the bytes it escapes most - and written by
+  // length, because a log is lines and not a C string.
+  w.key("text");
+  w.string(log.text, log.textLen);
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }

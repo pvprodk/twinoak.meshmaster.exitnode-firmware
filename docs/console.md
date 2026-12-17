@@ -26,7 +26,7 @@ test, so it is the session the console accepts, line for line.
 | `sessions` | the repeater logins the board holds: per repeater the first twelve characters of its key, the class the session serves, the level the repeater granted and its age. A session is a key, a class, a role byte and a time; no secret is in one, and none is printed |
 | `errors` | every counter the heartbeat carries, under the name the exit node's page shows it by, with what it means and the figures beside it that never leave the board |
 | `reboots` | why this board is running: this boot's reset reason, how many restarts there have been since the last power cut, and the last five with their reason, the time and the uptime they happened at. The log is in RTC memory, so it survives a watchdog reset and a `reboot`, and a power cut clears it |
-| `dump` | the last 4 kB of the log, oldest first, whole lines only — a board's answer to the Pi agent's journal. The same bytes the port printed and no others |
+| `dump` | the whole of the log ring, oldest first, whole lines only - 4 kB on a board without PSRAM and 64 kB on one with it ([*Followed from MeshMaster*](#followed-from-meshmaster)) — a board's answer to the Pi agent's journal. The same bytes the port printed and no others |
 | `wifi` | a blocking scan (a few seconds): every network with channel, RSSI and security, then the link's state |
 | `reboot` | restart; the reason is noted so that `reboots` after it says *asked for on the console* |
 | `update` | the same `!!` first line as `status` while the table sector holds no table, and then three things, read and printed; nothing is written. **`image`** — what this image says it is, read back from the 96 bytes the build placed inside it: the role, the board, the band and the version (`FIRMWARE-MANIFEST.md` §4, [`release.md` §5](release.md)). **`keys`** — the release keys this build trusts a manifest to be signed with, by their ids; `no release key in this build: no update will be taken` is the safe state and means exactly that. **`table`** — which partition table this board runs on: `one` (the table every merged image wrote before task p1.15-57's release: one application slot), `two` (a second slot, `app1`, is there) or `other` (a table this firmware does not recognise), and the application slots it has, with their offsets and sizes. **`other`** — what the slot that is not running holds: the version, the size, the first sixteen characters of the SHA-256 and the release it was fetched from, or `holds nothing this firmware will boot`. It survives a restart (task p1.15-59). **`back`** - what the slot that is **not** running holds, read out of the slot itself and not out of a record: the version its descriptor names, or that it holds an image with no descriptor, or nothing this firmware would boot, or another product for another board - and `update back` under it where that is what the command would do (task p1.16-64). **`trial`** - while a switched image is on trial: each of the three conditions, and the minutes left. **`last`** - how the last update ended, `committed` or `rolled back` with what was missing, with the versions either side and when the switch was made (task p1.15-60). **`asked`** - what meshmaster.dk asked for, if anything: the ask's id, the step it stands at, the release and its size while one is in hand, or how the last one ended and whether the server has its result yet. `this build trusts no release key` there means the server is never offered this board at all (task p1.15-61) |
@@ -100,9 +100,10 @@ not store it (400).
 more than it sent. The bound is 4 096 bytes of output — the contract allows
 8 192 and lets a board send less, and 4 096 is what a Heltec V3 with both
 broker slots up can hold beside the one buffer a call of the uplink works in.
-`status`, `get` and every other report fit whole; `dump`'s four kilobytes of
-log does not, and `cut` says so. For `dump` what is sent is the **newest whole
-lines** that fit; for every other line it is the first of the report.
+`status`, `get` and every other report fit whole; `dump`'s log does not, and
+`cut` says so. For `dump` what is sent is the **newest whole lines** that fit;
+for every other line it is the first of the report. A person who wants the
+whole of it watches the log instead, which is the section below.
 
 **`reboot`** is answered before it is done: the one line `restarting` is posted,
 and the board restarts when that post was taken and not before — a 404 restarts
@@ -123,6 +124,73 @@ console: ask 31 (status) answered, 2604 byte(s)
 A board that is never asked is a board that wrote no list: this firmware always
 writes one, and an exit node whose console is its cable's is one the server
 never asks.
+
+## Followed from MeshMaster
+
+`dump` is a snapshot: what the ring held at the moment it was asked, bounded by
+the one buffer a call works in. **Following** is the other half - a person opens
+the exit node's page on meshmaster.dk, and the lines the port is printing arrive
+there while they watch, a few seconds behind (task p1.31-89).
+
+It is the board's own log and nothing else. The same bytes the port carried,
+the same redaction, the same levels: a password typed at this console is stars
+in the line, so it is stars on the page, and no byte of a token, a key or a
+command's output is in a line to begin with. Nothing is collected for the
+server, and nothing is sent when nobody is watching.
+
+**How it works.** The heartbeat says `log` inside its `console` member - *this
+build can send its log* - and every reply says `follow` while somebody is
+watching. While a reply says so, the board posts whole lines to
+`POST /agent/v1/console/log`, at most four posts after each heartbeat and never
+more than one in a pass of the loop; the server answers the heartbeat every 15
+seconds instead of 30 while a person watches, so a page fills at roughly four
+posts every quarter minute. A reply that stops saying `follow` ends it, and the
+board forgets where it had got to: the next follow begins at the oldest line the
+ring still holds.
+
+Each post carries the run the board is on (a number drawn at the start, so a
+reboot cannot be read as the same stream going on), the number of its first
+line counted from the board's start, how many lines were **lost**, and the lines
+themselves - oldest first, whole lines only, at most 8 192 bytes of them and on a
+Heltec V3 at most 2 048.
+
+**`lost`.** The ring is a ring: a board printing faster than the posts go out
+overwrites lines that were never sent, and `lost` is how many since the last
+post the server took. It is a count and not a gap to fill in - those lines are
+gone from the board. Three things make it grow: a log at `debug` on a busy mesh,
+a link that is down while the board keeps printing, and a ring that is small.
+
+**How much a board holds**, which is why a V3 loses more than a V4:
+
+| Board | The ring | Where it lives | At most per post |
+|---|---|---|---|
+| Heltec V3 | 4 096 bytes | static RAM | 2 048 bytes |
+| Heltec V4 | 65 536 bytes | PSRAM | 2 048 bytes |
+| ThinkNode M7 | 65 536 bytes | PSRAM | 2 048 bytes |
+
+A board with PSRAM asks for its 64 kB once, at the start. If it cannot be had -
+no PSRAM found, or a block that size refused - one line says so at warn and the
+ring keeps its 4 096 static bytes:
+
+```
+log: 65536 bytes of PSRAM could not be had for the log; it keeps its 4096 static bytes
+```
+
+**What the log says about following**, which is almost nothing on purpose: a
+line written for each post would be a line to post, and a board at `debug`
+would follow its own following for ever. A post that was taken writes nothing
+at any level. Only two lines exist - one at warn when the posts stop getting
+through, and one at info when they are taken again:
+
+```
+console: the followed log is not getting through; the lines wait for the next heartbeat
+console: the followed log is getting through again
+```
+
+**It costs a board nothing that is not asked for.** No follower, no `log` field
+and no call. Nobody following, no call. Four posts are a quarter of what the
+rate limit allows at its tightest, and they take their turn **after** a claimed
+job's work, so a job never waits for a line of log.
 
 ## Keys
 
@@ -1035,8 +1103,9 @@ own walk, step by step, with the lines to copy back.
     complete. Pull the *WiFi* instead and the fourth line says `no wifi`.
     Then `errors` (every counter, and how many failures from a
     restart), `reboots` (`Power-on reset` and an empty log on a board that has
-    just been plugged in), and `dump` (the last 4 kB of exactly what the port
-    printed - no secret can be in it that was not on the terminal already).
+    just been plugged in), and `dump` (the whole log ring of exactly what the port
+    printed, 4 kB on this board - no secret can be in it that was not on the
+    terminal already).
 19. The guest door at its empty form (task p1.4-14), on a repeater whose owner
     never set a guest password - meshmaster.dk's repeater 10 through this exit
     node is the one waiting. Associate it from the wizard's second door, *I have
@@ -1207,3 +1276,23 @@ own walk, step by step, with the lines to copy back.
     configuration* of a unit's **own** repeater over the box link must send no
     `setperm` of any level — if it ever logs `no removal over the local door`,
     the server sent a level over that link and meshmaster.dk is the half to fix.
+27. The log followed from the page (task p1.31-89; meshmaster.dk's p4.63-293,
+    which this end does not wait for but the walk does). Open the exit node's
+    page on meshmaster.dk and start following the log. Within half a minute the
+    lines the port is printing are on the page, and `pio device monitor` beside
+    it shows the same lines in the same order - that is the whole test, and the
+    two must not disagree by a line. Check the three things a bench can and a
+    host cannot. **The heap**: `status`'s `boot` line on a Heltec V4 against the
+    same line on a V3, which is the 64 kB of PSRAM the V4's ring takes and the
+    internal heap it does not; and `log: the ring is 65536 bytes in PSRAM` in the
+    boot lines of the V4 and the M7, absent on the V3. **What following costs**:
+    `set log.level debug` while the page is following, leave it a few minutes,
+    and the log must hold no line about the posts themselves - only the
+    heartbeat's own one a reply - and `status`'s `uplink` line must show the
+    calls rising by about four every fifteen seconds and no faster. **`lost`**:
+    pull the WiFi for a minute while the board is printing at debug and plug it
+    back in; the page must say lines were lost, carry on from a later line than
+    it stopped at, and never repeat one it already showed. Then close the page:
+    the posts must stop inside one heartbeat, and `status`'s `uplink` line must
+    go back to its idle rate. Reopen it - the first lines are the oldest the
+    ring still holds, not the ones the last session ended on.

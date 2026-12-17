@@ -614,6 +614,77 @@ TEST(ConsoleReplyMember, AReplyMayCarryBothAConsoleAndASettings) {
   EXPECT_STREQ("mesh", r.console.ask.command);
 }
 
+// ---- the log followed (task p1.31-89) --------------------------------------------------------
+
+// `follow` is the member's second thing and a **state**: true in every reply while a person is
+// following this board's log, absent otherwise, with or without an ask beside it.
+TEST(ConsoleReplyFollow, TheWaitingFixtureIsTheMemberOfAFollowAndReadsIntoTheStruct) {
+  const std::string member = withoutTheNewline(readWaitingFixture("ConsoleReplyFollow.json"));
+  ASSERT_FALSE(member.empty()) << "tests/fixtures/contracts-ahead/ConsoleReplyFollow.json is missing";
+  const std::string json = replyAroundConsole(member);
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasConsole);
+  EXPECT_FALSE(r.consoleRefused);
+  EXPECT_TRUE(r.console.follow);
+  EXPECT_FALSE(r.console.hasAsk) << "a follow needs no ask beside it";
+}
+
+TEST(ConsoleReplyFollow, ItIsReadWithAnAskBesideItAndWithout) {
+  const std::string both = replyAroundConsole(R"({"ask":{"id":31,"command":"status"},"follow":true})");
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(both.data(), both.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasConsole);
+  EXPECT_TRUE(r.console.follow);
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_EQ(31, r.console.ask.id);
+
+  // And the ask's own member, as task p1.31-88 wrote it, says nothing about a follow.
+  const std::string askOnly = replyAroundConsole(R"({"ask":{"id":31,"command":"status"}})");
+  mm::HeartbeatReply ask;
+  ASSERT_TRUE(mm::parseHeartbeatReply(askOnly.data(), askOnly.size(), ask, err, sizeof err)) << err;
+  ASSERT_TRUE(ask.hasConsole);
+  EXPECT_FALSE(ask.console.follow) << "no `follow` is nobody following";
+
+  // `false` written out is the same thing said twice, and is read as said.
+  const std::string off = replyAroundConsole(R"({"follow":false})");
+  mm::HeartbeatReply stopped;
+  ASSERT_TRUE(mm::parseHeartbeatReply(off.data(), off.size(), stopped, err, sizeof err)) << err;
+  ASSERT_TRUE(stopped.hasConsole);
+  EXPECT_FALSE(stopped.console.follow);
+}
+
+// A `follow` that is not a boolean is not of the shape: the member is dropped with the reply still
+// taken, as a bad ask is, and the loop then leaves a follow exactly as it was rather than ending it
+// on a member it could not read.
+TEST(ConsoleReplyFollow, AFollowThatIsNotABooleanDropsTheMemberAndTheReplyIsStillTaken) {
+  for (const char* bad : {R"({"follow":"yes"})", R"({"follow":1})",
+                          R"({"ask":{"id":31,"command":"status"},"follow":"yes"})"}) {
+    const std::string json = replyAroundConsole(bad);
+    mm::HeartbeatReply r;
+    char err[128] = {0};
+    ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err << " for " << bad;
+    EXPECT_FALSE(r.hasConsole) << bad;
+    EXPECT_TRUE(r.consoleRefused) << bad;
+    EXPECT_FALSE(r.console.follow) << bad;
+    EXPECT_EQ(30, r.pollIntervalS) << "the rest of the reply is still taken: " << bad;
+  }
+}
+
+// And a bad ask takes the follow down with it: the member says nothing at all, which is not the
+// same as saying nobody is following.
+TEST(ConsoleReplyFollow, AMemberWhoseAskIsNotOfTheShapeCarriesNoFollowEither) {
+  const std::string json = replyAroundConsole(R"({"ask":{"id":31},"follow":true})");
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  EXPECT_FALSE(r.hasConsole);
+  EXPECT_TRUE(r.consoleRefused);
+  EXPECT_FALSE(r.console.follow);
+}
+
 TEST(AgentConfig, TheConfigAnswerOfApiSection3ReadsIntoTheStruct) {
   // AgentConfig(long AgentId, string Label, string Transport, AgentBudget Budget, int PollIntervalS,
   // DateTime ServerTime), serialised camelCase like every envelope.

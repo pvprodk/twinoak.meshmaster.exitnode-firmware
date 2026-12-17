@@ -54,7 +54,9 @@ class FakeUplink : public mm::IUplink {
   // `mm::resultIsTheServersVerdict` calls a verdict on the body; the other three are not. The
   // 400 is the one of 24 November 2026 (task p1.22-72): meshmaster.dk turned a result away for
   // what it said.
-  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound, BadRequest };
+  // `Conflict` (409) is the answer of task p1.31-89: a log post made when nobody is following
+  // any more. It is an answer and not a failure, and it ends the posting.
+  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound, BadRequest, Conflict };
 
   explicit FakeUplink(FakePlatform& platform) : platform_(platform) {
     configJson_ = contract("AgentConfig");
@@ -215,6 +217,35 @@ class FakeUplink : public mm::IUplink {
     consoleResultFaultCalls_ = calls;
   }
 
+  // ------------------------------------------------------------------ the log (task p1.31-89)
+
+  // A reply whose `console` member says someone is following the log, with or without an ask in
+  // it. `pollIntervalS` is the 15 the server turns to while a person watches.
+  void answerConsoleFollow(bool follow, bool jobsWaiting = false, long long askId = 0,
+                          const std::string& command = "") {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},";
+    json += follow ? "\"pollIntervalS\":15," : "\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false") + ",\"console\":{";
+    if (!command.empty()) {
+      char ask[96];
+      std::snprintf(ask, sizeof ask, "\"ask\":{\"id\":%lld,\"command\":\"%s\"},", askId, command.c_str());
+      json += ask;
+    }
+    json += follow ? "\"follow\":true}}" : "\"follow\":false}}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // The next `calls` posts of a log answer this instead of 200. `Fault::Conflict` is the 409 of
+  // nobody following any more and `Fault::BadRequest` the 400 of a body over a bound.
+  void failConsoleLogs(Fault fault, int calls) {
+    consoleLogFault_ = fault;
+    consoleLogFaultCalls_ = calls;
+  }
+
   // Every batch id this fake has been handed, whether its answer reached the board or not: a
   // post under an id that is in here is answered *had it already*, as the server answers one.
   const std::set<std::string>& seenBatches() const { return seenBatches_; }
@@ -297,9 +328,11 @@ class FakeUplink : public mm::IUplink {
   const std::vector<std::pair<long long, std::string>>& settingsResults() const { return settingsResults_; }
   // Every console result this fake was handed, whatever it answered (task p1.31-88).
   const std::vector<std::pair<long long, std::string>>& consoleResults() const { return consoleResults_; }
+  // Every log post this fake was handed, whatever it answered (task p1.31-89): the bytes.
+  const std::vector<std::string>& consoleLogs() const { return consoleLogs_; }
   // The order of the calls, as words: "config", "heartbeat", "result", "claim", "observations",
   // "extend", "progress", "update-result", "settings-report", "settings-result",
-  // "console-result". What
+  // "console-result", "console-log". What
   // EXIT-NODES §5's order inside one pass is asserted against.
   const std::vector<std::string>& calls() const { return calls_; }
   int configCalls() const { return configCalls_; }
@@ -552,6 +585,18 @@ class FakeUplink : public mm::IUplink {
     return true;
   }
 
+  bool postConsoleLog(const char* body, size_t len, bool& notFollowing, bool& refused) override {
+    consoleLogs_.emplace_back(body, len);
+    notFollowing = false;
+    refused = false;
+    if (!begin("console-log")) {
+      notFollowing = call_.httpStatus == 409;
+      refused = call_.httpStatus == 400;
+      return false;
+    }
+    return true;
+  }
+
   bool postProgress(long long jobId, const char* body, size_t len) override {
     progress_.emplace_back(jobId, std::string(body, len));
     if (!begin("progress")) return false;
@@ -607,6 +652,9 @@ class FakeUplink : public mm::IUplink {
     } else if (std::strcmp(what, "console-result") == 0 && consoleResultFaultCalls_ != 0) {
       fault = consoleResultFault_;
       if (consoleResultFaultCalls_ > 0) consoleResultFaultCalls_--;
+    } else if (std::strcmp(what, "console-log") == 0 && consoleLogFaultCalls_ != 0) {
+      fault = consoleLogFault_;
+      if (consoleLogFaultCalls_ > 0) consoleLogFaultCalls_--;
     } else if (std::strcmp(what, "observations") == 0 && obsAnswerLost_ != 0) {
       fault = Fault::Unreachable;
       if (obsAnswerLost_ > 0) obsAnswerLost_--;
@@ -649,6 +697,11 @@ class FakeUplink : public mm::IUplink {
         call_.reachable = true;
         call_.httpStatus = 400;
         std::snprintf(call_.error, sizeof call_.error, "http 400");
+        return false;
+      case Fault::Conflict:
+        call_.reachable = true;
+        call_.httpStatus = 409;
+        std::snprintf(call_.error, sizeof call_.error, "http 409");
         return false;
       case Fault::None:
       default:
@@ -716,6 +769,8 @@ class FakeUplink : public mm::IUplink {
   int settingsResultFaultCalls_ = 0;
   Fault consoleResultFault_ = Fault::None;
   int consoleResultFaultCalls_ = 0;
+  Fault consoleLogFault_ = Fault::None;
+  int consoleLogFaultCalls_ = 0;
   uint32_t retryAfterS_ = 0;
   uint32_t callMs_ = 120;
   uint32_t slowCallMs_ = 0;
@@ -731,6 +786,7 @@ class FakeUplink : public mm::IUplink {
   std::vector<std::string> settingsReports_;
   std::vector<std::pair<long long, std::string>> settingsResults_;
   std::vector<std::pair<long long, std::string>> consoleResults_;
+  std::vector<std::string> consoleLogs_;
   int configCalls_ = 0;
   int claimCalls_ = 0;
   std::vector<int> claimMaxes_;

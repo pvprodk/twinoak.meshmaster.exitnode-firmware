@@ -2145,6 +2145,358 @@ TEST_F(LoopTest, WhatACommandPrintedIsInNoLogLineAndNoOtherBody) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The log, followed from MeshMaster (task p1.31-89)
+//
+// The loop's half of it: one field more of the console's member, the follow heard from every
+// reply, and the posts - after the claim's work, at most four after one heartbeat. What a line
+// *is* belongs to the follower (src/console/Followed.h, held in test/test_log_follow), and this
+// fake stands in for one: it hands out bytes it was given and remembers what it was told.
+
+namespace {
+
+class FakeLogFollower : public mm::ILogFollower {
+ public:
+  bool canFollowLog() override {
+    asked++;
+    return canFollow;
+  }
+
+  void onFollowLog(bool following) override {
+    told.push_back(following);
+    following_ = following;
+  }
+
+  bool logToPost(const char*& body, size_t& len) override {
+    offered++;
+    if (!following_ || left == 0) return false;
+    if (left > 0) left--;
+    body = body_.c_str();
+    len = body_.size();
+    return true;
+  }
+
+  void onLogPosted(bool taken, bool notFollowing, bool refused) override {
+    posted.push_back({taken, notFollowing, refused});
+    // What a real follower decides, and this one with it: a 409 is the end of the follow.
+    if (notFollowing) following_ = false;
+  }
+
+  struct Answer {
+    bool taken;
+    bool notFollowing;
+    bool refused;
+  };
+
+  bool canFollow = true;
+  int left = -1;  // how many posts this follower has lines for; -1 is "for ever"
+  std::string body_ = "{\"at\":\"2026-12-16T17:40:12Z\",\"run\":7,\"first\":1,\"lost\":0,\"text\":\"a line\\r\\n\"}";
+
+  int asked = 0;
+  int offered = 0;
+  bool following_ = false;
+  std::vector<bool> told;
+  std::vector<Answer> posted;
+};
+
+// Where a word first stands in the order of the calls one pass made, or -1.
+int firstAt(const std::vector<std::string>& calls, const char* what) {
+  for (size_t i = 0; i < calls.size(); i++) {
+    if (calls[i] == what) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+}  // namespace
+
+// Deliverable 6: the heartbeat says whether this build can follow its log at all, and says it
+// only where there is something to say. No follower is the heartbeat as it was; a follower that
+// answers no is the same bytes again.
+TEST_F(LoopTest, TheConsoleMemberCarriesLogOnlyForABuildThatCanFollowItsLog) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << "a consumer with no follower writes the member it always wrote";
+
+  FakeLogFollower follower;
+  loop.setLogFollower(&follower);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_NE(server.heartbeats()[1].find("\"console\":{\"commands\":[\"status\",\"mesh\"],\"log\":true}"),
+            std::string::npos)
+      << server.heartbeats()[1];
+  EXPECT_GE(follower.asked, 1) << "the follower is asked, and the loop decides nothing";
+
+  follower.canFollow = false;
+  while (server.heartbeats().size() < 3 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 3u);
+  EXPECT_NE(server.heartbeats()[2].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << "a follower that says no leaves the field out, down to the byte: " << server.heartbeats()[2];
+}
+
+// And a follower with no console provider beside it is never seen at all: the field lives inside
+// the console's own member, which such a board does not write.
+TEST_F(LoopTest, AFollowerWithNoConsoleProviderWritesNothingAndIsNeverFollowed) {
+  FakeLogFollower follower;
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(server.heartbeats()[0].find("console"), std::string::npos) << server.heartbeats()[0];
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_TRUE(server.consoleLogs().empty()) << "a board that writes no console member posts no log";
+}
+
+// What every answered heartbeat said about a person following goes to the follower as it came -
+// and a member this end could not read says nothing at all, rather than *nobody is following*.
+TEST_F(LoopTest, EveryAnsweredHeartbeatTellsTheFollowerWhatTheReplySaidAndARefusedMemberSaysNothing) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat: the plain reply, with no console member in it
+  ASSERT_EQ(follower.told.size(), 1u);
+  EXPECT_FALSE(follower.told[0]) << "no member is nobody following";
+
+  server.answerConsoleFollow(true);
+  while (follower.told.size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(follower.told.size(), 2u);
+  EXPECT_TRUE(follower.told[1]);
+
+  // A member in a shape this end cannot read: the follower hears nothing, so a follow that had
+  // begun is not ended by a reply nobody could read.
+  server.answerConsoleRaw(R"({"ask":{"id":31}})");
+  const size_t heard = follower.told.size();
+  const size_t beats = server.heartbeats().size();
+  while (server.heartbeats().size() < beats + 2 && untilACall()) {
+  }
+  EXPECT_EQ(follower.told.size(), heard) << "a member that could not be read told the follower something";
+
+  // And a reply that carries the member without `follow` is the end of it.
+  server.answerConsoleFollow(false);
+  while (follower.told.size() < heard + 1 && untilACall()) {
+  }
+  ASSERT_GE(follower.told.size(), heard + 1);
+  EXPECT_FALSE(follower.told[heard]);
+}
+
+// Deliverable 4: the posts take their turn after the claim's work, and at most four follow one
+// heartbeat however many lines the follower has.
+TEST_F(LoopTest, AtMostFourPostsFollowOneHeartbeatAndTheClaimsWorkGoesFirst) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true, /*jobsWaiting=*/true);
+  server.queue(trace(15101));
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  for (int i = 0; i < 30 && untilACall(); i++) {
+  }
+  ASSERT_GE(server.consoleLogs().size(), 1u) << "nothing was posted at all";
+
+  // The claim came first: a person watching a log can wait a pass and a job cannot.
+  const int claim = firstAt(server.calls(), "claim");
+  const int log = firstAt(server.calls(), "console-log");
+  ASSERT_GE(claim, 0);
+  ASSERT_GE(log, 0);
+  EXPECT_LT(claim, log) << "a log post went out before the claim the heartbeat asked for";
+
+  // Four after the first heartbeat, and no fifth: the next four wait for the next heartbeat.
+  const int secondBeat = [&] {
+    int seen = 0;
+    for (size_t i = 0; i < server.calls().size(); i++) {
+      if (server.calls()[i] == "heartbeat" && ++seen == 2) return static_cast<int>(i);
+    }
+    return static_cast<int>(server.calls().size());
+  }();
+  int before = 0;
+  for (int i = 0; i < secondBeat; i++) {
+    if (server.calls()[static_cast<size_t>(i)] == "console-log") before++;
+  }
+  EXPECT_EQ(before, mm::kLogPostsPerHeartbeat) << "four posts follow one heartbeat, and no more";
+  EXPECT_EQ(mm::kLogPostsPerHeartbeat, 4);
+
+  // One post a pass, never two: a single turn of the Arduino loop makes at most one call, which
+  // is what makes every step of it a step and not a loop of its own.
+  for (int turn = 0; turn < 40; turn++) {
+    const size_t before = server.calls().size();
+    loop.loop();
+    EXPECT_LE(server.calls().size(), before + 1) << "one turn of the loop made two calls";
+    platform.advance(250);
+  }
+}
+
+// A board nobody follows posts nothing, however long it runs - and that costs it one call on the
+// follower per pass and nothing on the air.
+TEST_F(LoopTest, ABoardWhoseRepliesNeverSayFollowPostsNothing) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(false);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  for (int i = 0; i < 40 && untilACall(); i++) {
+  }
+  EXPECT_GE(server.heartbeats().size(), 3u);
+  EXPECT_TRUE(server.consoleLogs().empty());
+  for (const std::string& call : server.calls()) {
+    EXPECT_NE(call, "console-log");
+  }
+}
+
+// The three answers that are answers and not failures reach the follower as they came: the loop
+// reads none of them and decides nothing about the lines.
+TEST_F(LoopTest, TheAnswersOfALogPostReachTheFollowerAsTheyCame) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  server.failConsoleLogs(fake::FakeUplink::Fault::Conflict, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (follower.posted.empty() && untilACall()) {
+  }
+  ASSERT_EQ(follower.posted.size(), 1u);
+  EXPECT_FALSE(follower.posted[0].taken);
+  EXPECT_TRUE(follower.posted[0].notFollowing) << "the 409 of nobody following any more";
+  EXPECT_FALSE(follower.posted[0].refused);
+
+  // And the 409 ended the posting for this heartbeat: no second post followed it.
+  const size_t after = server.consoleLogs().size();
+  for (int i = 0; i < 4; i++) loop.loop();
+  EXPECT_EQ(server.consoleLogs().size(), after);
+
+  // The 400 of a body over a bound, at the next heartbeat's turn.
+  follower.following_ = true;
+  server.failConsoleLogs(fake::FakeUplink::Fault::BadRequest, 1);
+  while (follower.posted.size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(follower.posted.size(), 2u);
+  EXPECT_FALSE(follower.posted[1].taken);
+  EXPECT_FALSE(follower.posted[1].notFollowing);
+  EXPECT_TRUE(follower.posted[1].refused);
+}
+
+// A post that did not go through is not an answer: the same lines are offered again at the next
+// heartbeat's turn, and no further post is made before it.
+TEST_F(LoopTest, APostThatDidNotGoThroughWaitsForTheNextHeartbeat) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  server.failConsoleLogs(fake::FakeUplink::Fault::Unreachable, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleLogs().size() < 2 && untilACall()) {
+  }
+  ASSERT_GE(server.consoleLogs().size(), 2u);
+  EXPECT_EQ(server.consoleLogs()[0], server.consoleLogs()[1]) << "the same lines, not the next ones";
+
+  // A heartbeat stands between the two: the failed post did not earn another in its own pass.
+  int logs = 0;
+  bool beatBetween = false;
+  for (const std::string& call : server.calls()) {
+    if (call == "console-log") {
+      logs++;
+      if (logs == 2) break;
+    }
+    if (logs == 1 && call == "heartbeat") beatBetween = true;
+  }
+  EXPECT_TRUE(beatBetween) << "the post that did not go through was made again inside the same heartbeat's turn";
+}
+
+// Deliverable 5, as the loop sees it: a board at `debug` that is followed for a hundred passes
+// writes no line of its own for any of it. The loop's text says so too - `doConsoleLog` holds no
+// LOG_ of any level - and the capture holds the proof at runtime.
+TEST_F(LoopTest, AHundredTurnsOfBeingFollowedAtDebugWriteNoLineOfTheirOwn) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  fake::LogCapture::the().begin(mm::LogLevel::Debug);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleLogs().empty() && untilACall()) {
+  }
+  fake::LogCapture::the().clear();
+
+  const size_t postsBefore = server.consoleLogs().size();
+  size_t beats = server.heartbeats().size();
+  size_t linesOfTheHeartbeats = 0;
+  for (int turn = 0; turn < 100; turn++) {
+    const size_t logsBefore = server.consoleLogs().size();
+    const size_t linesBefore = fake::LogCapture::the().lines().size();
+    while (server.consoleLogs().size() == logsBefore && untilACall()) {
+    }
+    if (server.heartbeats().size() != beats) {
+      // A heartbeat happened on the way to this post, and that writes its own one debug line.
+      linesOfTheHeartbeats += fake::LogCapture::the().lines().size() - linesBefore;
+      beats = server.heartbeats().size();
+    }
+  }
+  EXPECT_GE(server.consoleLogs().size() - postsBefore, 100u) << "a hundred posts were not made";
+  EXPECT_EQ(fake::LogCapture::the().lines().size(), linesOfTheHeartbeats)
+      << "being followed wrote lines of its own at debug:\n"
+      << fake::LogCapture::the().text();
+
+  const std::string text = readFile(fs::path(PROJECT_DIR) / "lib/agent-core/src/AgentLoop.cpp");
+  const size_t at = text.find("bool AgentLoop::doConsoleLog() {");
+  ASSERT_NE(at, std::string::npos);
+  const size_t end = text.find("\n}", at);
+  ASSERT_NE(end, std::string::npos);
+  const std::string body = text.substr(at, end - at);
+  for (const char* level : {"LOG_D(", "LOG_I(", "LOG_W(", "LOG_E("}) {
+    EXPECT_EQ(body.find(level), std::string::npos)
+        << "doConsoleLog writes " << level << ": a line per post is a line to post";
+  }
+}
+
+// And the heartbeat's own debug line is written once, not twice, however many times a reply says
+// somebody is following: the follow added no second place a reply is reported from.
+TEST_F(LoopTest, TheHeartbeatsOwnLineIsWrittenOncePerReply) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  fake::LogCapture::the().begin(mm::LogLevel::Debug);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.heartbeats().size() < 3 && untilACall()) {
+  }
+  size_t lines = 0;
+  for (const std::string& line : fake::LogCapture::the().lines()) {
+    if (line.find("heartbeat reply: serverTime") != std::string::npos) lines++;
+  }
+  EXPECT_EQ(lines, server.heartbeats().size()) << "one line per reply, and one only";
+}
+
 // Deliverable 7: no claim while the provider holds the jobs, and the claim the server asked for is
 // made once it lets go. The observation batch still goes out meanwhile.
 TEST_F(LoopTest, NoClaimIsMadeWhileTheProviderHoldsTheJobsAndTheOneAskedForFollowsAfter) {

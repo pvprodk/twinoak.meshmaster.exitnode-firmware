@@ -7,8 +7,9 @@
 //                  int? MaxTransactionsThisWake, AgentObserver? Observer, AgentFlood? Flood,
 //                  HeartbeatUpdate? Update, HeartbeatSettings? Settings, HeartbeatConsole? Console)
 //   HeartbeatSettings(string Revision, long? Id)
-//   HeartbeatConsole(IReadOnlyList<string> Commands)
+//   HeartbeatConsole(IReadOnlyList<string> Commands, bool? Log)
 //   ConsoleResult(DateTime At, string Output, bool Cut)
+//   ConsoleLog(DateTime At, long Run, long First, int Lost, string Text)
 //   SettingsReport(string Revision, IReadOnlyList<SettingDescription> Keys)
 //   SettingDescription(string Key, string Kind, string? Value, bool? Set, string? Fallback,
 //                      string? Help, double? Min, double? Max, int? MinLength, int? MaxLength,
@@ -177,9 +178,16 @@ struct HeartbeatSettings {
 // member over a bound has the whole member refused by name (`console.commands`) while the rest of
 // the heartbeat is still taken; nothing is bounded here. The array and its strings are borrowed
 // until the heartbeat has been posted, as `HeartbeatIdentity`'s strings are.
+// `log` is **a build that can follow its log** (task p1.31-89 and meshmaster.dk's task
+// p4.63-293): `true` says a person on the exit node's page may follow this board's log, and
+// `false` - the default - writes no member at all, which is what every board wrote before and
+// what a board whose log is its cable's says. It is written inside this object because that is
+// where the contract has it: a board that writes no `console` at all says nothing about its log
+// either.
 struct HeartbeatConsole {
   const char* const* commands = nullptr;  // nullptr or a count of 0 writes an empty array
   int commandCount = 0;
+  bool log = false;  // false: the member is left out
 };
 
 struct Heartbeat {
@@ -430,6 +438,32 @@ struct ConsoleResult {
   bool cut = false;
 };
 
+// One post of a followed log: the body of POST /agent/v1/console/log (ConsoleLog; task
+// p1.31-89 and meshmaster.dk's task p4.63-293). Every member is written, as the record's five
+// non-nullable members are, and this one carries no id: the route is the exit node's own and
+// the token says which board it is.
+//
+// `text` is **whole lines, oldest first, as the port printed them** - the same bytes `dump`
+// prints and no others - bounded by `textLen` because a log is lines and not a C string. It
+// goes through the one escaping rule this firmware has (agent/JsonWriter.h), so a control
+// character in a line cannot break the body. The contract's ceiling is `kMaxConsoleLogTextLen`
+// and **a board may send less**: what this firmware sends is `mm::console::kLogTextCap`
+// (src/console/Followed.h).
+//
+// `run` is the number the board picked when it started, the same until it restarts, so that a
+// page can tell a restart from a gap. `first` is the number of the first line of `text`,
+// counted from 1 since the board started, and `lost` is how many lines the ring overwrote
+// before they could be sent - since the last post this run that was taken, or since following
+// began.
+struct ConsoleLog {
+  uint32_t at = 0;            // UNIX seconds; written as "YYYY-MM-DDTHH:MM:SSZ"
+  uint32_t run = 0;           // unsigned, 32 bits, written as a whole number
+  uint32_t first = 0;         // the first line of `text`, from 1
+  uint32_t lost = 0;          // lines overwritten before they could be sent
+  const char* text = nullptr; // nullptr with a length of 0 writes an empty string
+  size_t textLen = 0;
+};
+
 // Write the JSON body of POST /agent/v1/heartbeat into `out` (cap bytes, NUL-terminated).
 // Returns the length written, or 0 when it did not fit.
 size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap);
@@ -460,6 +494,11 @@ size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap);
 // is too long for its buffer sends less of it and says `cut`, which is what this firmware does
 // (src/console/Asked.h).
 size_t writeConsoleResult(const ConsoleResult& result, char* out, size_t cap);
+
+// Write the JSON body of POST /agent/v1/console/log into `out` (cap bytes, NUL-terminated).
+// Returns the length written, or 0 when it did not fit - a caller whose lines do not fit its
+// buffer sends fewer of them, which is what this firmware does (src/console/Followed.h).
+size_t writeConsoleLog(const ConsoleLog& log, char* out, size_t cap);
 
 // The length of the longest prefix of `text` that is well-formed UTF-8 with no control
 // characters, at most `max` bytes. A name in an advert is whatever a stranger put there, and a

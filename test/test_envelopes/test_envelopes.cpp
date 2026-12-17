@@ -1474,6 +1474,105 @@ TEST(SettingsResultBytes, AReasonIsEscapedAndNeverBreaksTheBody) {
   EXPECT_NE(std::string::npos, resultJson(result).find("\"reason\":\"he typed \\\"x\\\" \\\\ and a tab\\t\""));
 }
 
+// ---- the log followed (task p1.31-89) --------------------------------------------------------
+//
+// The `log` field of that member, and the body of one post. The fixtures wait beside the console's
+// six - meshmaster.dk's task p4.63-293 had not run when this one did - and are the lines that task
+// carries word for word.
+
+// `log` says this build can have its log followed, and a build that cannot writes no such field:
+// the member is then byte for byte the member of task p1.31-88.
+TEST(ConsoleLogMember, TheFieldIsWrittenOnlyByABuildThatCanFollowItsLog) {
+  const std::string fixture = readWaitingFixture("HeartbeatConsoleLog.json");
+  ASSERT_FALSE(fixture.empty()) << "tests/fixtures/contracts-ahead/HeartbeatConsoleLog.json is missing";
+  const char* const commands[] = {"status",  "mesh",   "server", "jobs", "sessions",        "errors",
+                                  "reboots", "dump",   "update", "get",  "get mqtt.status", "reboot"};
+
+  mm::HeartbeatConsole console;
+  console.commands = commands;
+  console.commandCount = static_cast<int>(sizeof commands / sizeof commands[0]);
+  console.log = true;
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.console = &console;
+  // The member is the heartbeat's last, so the whole of it is what the body ends with.
+  const std::string with = heartbeatJson(hb);
+  EXPECT_NE(with.find("\"console\":" + fixture + "}"), std::string::npos) << with;
+
+  // And the member without it is `HeartbeatConsole.json` itself, which is the file task p1.31-88
+  // wrote: a build that cannot be followed writes what it wrote before, byte for byte.
+  console.log = false;
+  const std::string without = heartbeatJson(hb);
+  const std::string plain = readWaitingFixture("HeartbeatConsole.json");
+  ASSERT_FALSE(plain.empty());
+  EXPECT_NE(without.find("\"console\":" + plain + "}"), std::string::npos) << without;
+  EXPECT_EQ(without.find("\"log\""), std::string::npos) << without;
+}
+
+namespace {
+
+std::string consoleLogJson(const mm::ConsoleLog& log, size_t cap = 8192) {
+  std::vector<char> out(cap, '\0');
+  const size_t n = mm::writeConsoleLog(log, out.data(), out.size());
+  return n == 0 ? std::string() : std::string(out.data(), n);
+}
+
+}  // namespace
+
+// One post, byte for byte, from the sample the waiting fixture was written from: two lines of a
+// log at debug, with the line endings the port printed.
+TEST(ConsoleLogBytes, TheSameInputMakesTheWaitingFixtureByteForByte) {
+  const std::string fixture = readWaitingFixture("ConsoleLog.json");
+  ASSERT_FALSE(fixture.empty()) << "tests/fixtures/contracts-ahead/ConsoleLog.json is missing";
+  const char text[] = "[17:39:58] D sample line one\r\n[17:40:01] I sample line two\r\n";
+  mm::ConsoleLog log;
+  log.at = 1797442812u;  // 2026-12-16T17:40:12Z
+  log.run = 2863311530u;
+  log.first = 1841;
+  log.lost = 12;
+  log.text = text;
+  log.textLen = sizeof text - 1;
+  EXPECT_EQ(fixture, consoleLogJson(log));
+}
+
+// Every member is written, as the record's five are: a `run` that fills the top bit is a positive
+// number and not a negative one, an empty text is `""`, and a `lost` of 0 is written.
+TEST(ConsoleLogBytes, EveryMemberIsWrittenWhateverItIs) {
+  mm::ConsoleLog empty;
+  empty.at = 1797442812u;
+  empty.run = 0xFFFFFFFFu;
+  empty.first = 1;
+  EXPECT_EQ("{\"at\":\"2026-12-16T17:40:12Z\",\"run\":4294967295,\"first\":1,\"lost\":0,\"text\":\"\"}",
+            consoleLogJson(empty));
+}
+
+// The text is bounded by its length and not by a NUL - a log is lines - and it goes through the one
+// escaping rule this firmware has, so a control character in a line cannot break the body. The
+// contract's ceiling is 8 192 bytes of text and a body that will not fit is 0, which is what tells
+// a board to send fewer lines.
+TEST(ConsoleLogBytes, TheTextIsBoundedByItsLengthAndEscapedAndABodyThatWillNotFitIsZero) {
+  const char text[] = "keep this\r\nand not this\r\n";
+  mm::ConsoleLog log;
+  log.at = 1797442812u;
+  log.run = 1;
+  log.first = 1;
+  log.text = text;
+  log.textLen = 11;  // "keep this" and the CR LF that ends it
+  EXPECT_NE(consoleLogJson(log).find("\"text\":\"keep this\\r\\n\""), std::string::npos) << consoleLogJson(log);
+
+  const char odd[] = "he typed \"x\" \\ and a tab\t";
+  log.text = odd;
+  log.textLen = sizeof odd - 1;
+  EXPECT_NE(consoleLogJson(log).find("\"text\":\"he typed \\\"x\\\" \\\\ and a tab\\t\""), std::string::npos);
+
+  const std::string ceiling(mm::kMaxConsoleLogTextLen, 'x');
+  log.text = ceiling.c_str();
+  log.textLen = ceiling.size();
+  EXPECT_FALSE(consoleLogJson(log, 16384).empty());
+  EXPECT_EQ("", consoleLogJson(log, mm::kMaxConsoleLogTextLen))
+      << "a body that will not fit is 0, which is what tells a board to send fewer lines";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

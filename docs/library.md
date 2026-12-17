@@ -618,7 +618,7 @@ tried. A trace shows both directions; a pin is the cure.
 ## 4. `IUplink` — meshmaster.dk
 
 `agent/IUplink.h`. Seven calls of [API §3](https://github.com/twinoak/meshmaster.dk/blob/master/spec/API.md#3-agent-api-agentv1),
-and three more that have a body here and are asked of nobody who does not want
+and five more that have a body here and are asked of nobody who does not want
 them, each answering a `Call` record the library's `ServerPolicy` reads. **Every
 one of them blocks** until the server answered or the attempt failed; the library
 makes one at a time and never from inside another.
@@ -1654,6 +1654,74 @@ less, saying so with `cut`. `mm::kMaxConsoleOutputLen` is that figure. What a
 restart, if your list has one, must do is answer first and restart when the post
 was taken — a 404 restarts nothing.
 
+### 6.8 `ILogFollower` — your log, followed from the page (optional)
+
+Since `0.7.15`. A person on meshmaster.dk may **follow an exit node's log**: the
+lines the unit is printing arrive on its page while they watch. It lives inside
+the console's own member (§6.7), so a consumer that gives no `IConsoleProvider`
+writes no `console` at all and is never followed.
+
+**This library reads no log line.** It does not know what a line is, where your
+log is kept, how much of it you hold or what you lost. It carries three things
+between you and the server and decides none of them — whether this build can
+follow its log at all, what every reply said about somebody watching, and the
+posts:
+
+```cpp
+class MyLog : public mm::ILogFollower {
+ public:
+  bool canFollowLog() override { return true; }   // the heartbeat's `console.log`
+  void onFollowLog(bool following) override {
+    following_ = following;                       // every answered heartbeat says so
+  }
+  bool logToPost(const char*& body, size_t& len) override {
+    if (!following_) return false;                // nobody watching: nothing goes out
+    body = body_;                                 // mm::writeConsoleLog wrote these
+    len = len_;                                   //   bytes, out of your own ring
+    return true;
+  }
+  void onLogPosted(bool taken, bool notFollowing, bool refused) override {
+    if (taken) moveTheCursorOn();                 // 200: those lines arrived
+    if (notFollowing) following_ = false;         // 409: nobody is watching any more
+    if (refused) dropThemAndCountThemLost();      // 400: over a bound, named
+  }                                               // none of the three: the same lines again
+};
+
+MyLog log;
+agent.setLogFollower(&log);
+// or never call it, and nothing changes
+```
+
+Five things to know:
+
+- **The body is yours**, as the console's result is. `mm::writeConsoleLog(log,
+  buffer, cap)` writes `mm::ConsoleLog{at, run, first, lost, text, textLen}` and
+  returns 0 when it does not fit, which is what tells you to send fewer lines.
+  Unlike a result, this body only has to survive **one call**, so the buffer the
+  uplink lends you for the length of a call is the right place for it — the Heltec
+  writes it in the tail of `mm::AgentClient::callScratch()` and keeps not one byte
+  of its own.
+- **`run`, `first` and `lost` are the stream's.** `run` is a 32-bit number you
+  draw once at the start, so a reboot cannot be read as the same stream going on;
+  `first` is the number of the post's first line counted from 1 since the start;
+  `lost` is how many lines were overwritten before they could be sent, since the
+  last post the server took. The text is whole lines, oldest first, at most
+  `mm::kMaxConsoleLogTextLen` (8 192) bytes and fewer if you like.
+- **At most `mm::kLogPostsPerHeartbeat` (4) posts follow one answered heartbeat**,
+  one per pass, and they take their turn **after a claimed job's work** — a person
+  watching a log can wait a pass and a job cannot. `logToPost` returning false ends
+  the heartbeat's run of them, and so does any answer but 200.
+- **Nothing is logged here, at any level.** A line written per post would be a
+  line to post, and a unit at debug would follow its own following for ever. Not
+  one line of the loop's is written for a post of any outcome; the two a person
+  wants — *they stopped getting through*, *they are getting through again* — are
+  yours to write once each, from `onLogPosted`, because you are the half that
+  knows which of the two it is. If your own uplink logs a line per call, silence
+  it for this one route.
+- **Following starts at the oldest line you still hold** and a reply that stops
+  saying `follow` ends it: forget where you had got to, because the next follow
+  begins at the oldest line again.
+
 ## 7. `IJobExtension` — your own job types
 
 `agent/IJobExtension.h`. A claimed job whose `type` is none of the fourteen is
@@ -1839,15 +1907,19 @@ goes. The copied tree is the contract; this one is a promissory note, and a
 difference between them is a wire the two ends do not agree on, found before a
 release rather than after.
 
-**Six wait there today**, all of the console (§6.7), written from task p1.31-88's
-own line while meshmaster.dk's pile 4.63 had not run:
+**Ten wait there today.** Six are the console's (§6.7), written from task
+p1.31-88's own line while meshmaster.dk's pile 4.63 had not run:
 `HeartbeatConsole.json` and `AgentHeartbeatConsole.json` for the heartbeat's
 member, `ConsoleAsk.json`, `ConsoleReply.json` and `HeartbeatReplyConsole.json`
-for the ask in its reply, and `ConsoleResult.json` for the result. Two of them are
+for the ask in its reply, and `ConsoleResult.json` for the result. Two of those are
 **this end's reading of the contract and not a line of it**: the heartbeat with
 the member, which is the base fixture plus the member, and the reply with it,
 which is the settings sibling's shape with `console` in place of `settings`. Those
-two are the bytes to compare first at the sync.
+two are the bytes to compare first at the sync. Three more are the followed log's
+(§6.8), from task p1.31-89: `ConsoleLog.json` for the post and
+`HeartbeatConsoleLog.json` and `ConsoleReplyFollow.json` for the two members the
+follow adds a field to. The tenth is `RouteFloodPayload.json`, the payload of the
+`route.flood` job type.
 
 **Ten have waited before now**, and all ten came across the same bytes as
 the lines that had waited: the neighbours result and the update's five in the sync
@@ -1930,8 +2002,8 @@ tag** the first heading of `CHANGELOG.md` is that release's own. Report both ver
 | change what the library *reads* of a repeater's reply | the companion fixtures move, and the pinned MeshCore tag in `platformio.ini`'s `[meshcore]` with them |
 | add a job type, a log line, a console report | nothing; new behaviour behind the same interfaces |
 | add a defaulted argument to a method of `AgentLoop` — `restore()`'s `awayMs` (task p1.10-42) | **nothing stops compiling**, and what changed is the meaning of a call you already make: read the changelog's entry and pass the figure if you have it. A device that never sleeps has nothing to do |
-| add a method to `IUplink` **with a body** — `postUpdateResult` (task p1.15-61), `postSettingsReport` and `postSettingsResult` (task p1.25-77) | **nothing stops compiling.** It is the one way a call can be added to that seam without breaking every tree that pins it, and each is only ever called for a consumer that gave the loop the provider it belongs to (§6.5, §6.6). Override it when you want the call; ignore it and your unit is as it was |
-| add an optional heartbeat member behind a provider — the `observer` (§6.1), the `update` (§6.5), the `settings` (§6.6) | **nothing stops compiling**, and the body does not move by a byte until you hand the loop a provider. The fixtures' manifest commit moves, which is the row above |
+| add a method to `IUplink` **with a body** — `postUpdateResult` (task p1.15-61), `postSettingsReport` and `postSettingsResult` (task p1.25-77), `postConsoleResult` (task p1.31-88) and `postConsoleLog` (task p1.31-89) | **nothing stops compiling.** It is the one way a call can be added to that seam without breaking every tree that pins it, and each is only ever called for a consumer that gave the loop the provider or the follower it belongs to (§6.5–§6.8). Override it when you want the call; ignore it and your unit is as it was |
+| add an optional heartbeat member behind a provider — the `observer` (§6.1), the `update` (§6.5), the `settings` (§6.6), the `console` (§6.7) — or a **field inside one**, behind a second seam: `console.log` behind `ILogFollower` (§6.8) | **nothing stops compiling**, and the body does not move by a byte until you hand the loop a provider. The fixtures' manifest commit moves, which is the row above |
 | **add a member to a struct the library fills for you** - `HeartbeatReply`'s `settings` and the `settingsStore` it is read into (task p1.25-77) | **nothing stops compiling, and no interface moves**: the struct is the library's to size and yours only to declare. It is **48 bytes larger** - 312 to 360, the same on a 64-bit host and on an ESP32 build - so a frame that holds one grows with it: on this firmware's boards those are `AgentLoop::doHeartbeat` (672 bytes) and `mm::parseHeartbeatReply` (928), both well inside the 1 024 its frame rail allows. The keys of an ask are **not** in it: they go in a `mm::SettingsAskKeys` of yours (2 248 bytes), handed over with the provider, so a consumer that gives none pays one pointer. The one field of the struct *you* may fill is `settingsStore`, and the loop fills it for you |
 | **widen a bounded field of a struct the library fills, and add a flag beside it** - `OwnerInfoReply::firmware` from 24 to 64 characters and `firmwareCut` (task p1.23-75) | **nothing stops compiling, and no interface moves**: the struct is the library's to size and yours only to declare. Two things move with it. It is **40 characters and one `bool` larger** - 181 bytes to 222 - so a frame or a static that holds one grows with it: on the first consumer it is a local of the status job, whose frame goes from 384 bytes to 416 on both ESP32 builds. And the **status result** it is written into is up to 40 characters longer, so anything of yours that counts a result's bytes needs the room: the library's own figures are `JobRunner::kDataCap` (8 192) and `ResultBuffer::kCapacityBytes` (10 240, task p1.32-93), both unmoved, and the widest status result this library can write is 583 bytes. Size nothing of this by hand: `mm::kMaxFirmwareVersionLen` is the width, and it is the same constant as `mm::kMaxConfigTextLen`, the `ver` reply's - which is the point of the change, because an exit node that read one firmware at two widths told the server two firmwares |
 | change `WakeState`'s layout | `WakeState::kVersion` goes up, and `restore()` refuses your stored blob rather than misreading it. You lose a backoff across one sleep, which is the right failure |
@@ -2008,6 +2080,8 @@ image ships:
 | `postUpdateResult(id, body, len, notFound&)` | `POST /agent/v1/updates/{id}/result`, body from `mm::writeUpdateResult`. **Defaulted**: implement it only with an `IUpdateProvider` (§6.5) |
 | `postSettingsReport(body, len, refused&)` | `POST /agent/v1/settings/report`, body from `mm::writeSettingsReport`; `refused` is the 400. **Defaulted**: implement it only with an `ISettingsProvider` (§6.6) |
 | `postSettingsResult(id, body, len, notFound&)` | `POST /agent/v1/settings/{id}/result`, body from `mm::writeSettingsResult`. **Defaulted**, as the two above |
+| `postConsoleResult(id, body, len, notFound&, refused&)` | `POST /agent/v1/console/{id}/result`, body from `mm::writeConsoleResult`; `notFound` is the 404 and `refused` the 400. **Defaulted**: implement it only with an `IConsoleProvider` (§6.7) |
+| `postConsoleLog(body, len, notFollowing&, refused&)` | `POST /agent/v1/console/log`, body from `mm::writeConsoleLog`; `notFollowing` is the 409 and `refused` the 400. **Defaulted**: implement it only with an `ILogFollower` (§6.8) |
 | `configured()`, `link()`, `limiter()`, `last()`, `lastCall()` | the modem's own state, a `mm::RateLimiter` of 120 a minute, and the `Call` record of §4.1 |
 
 **`IPlatform` → the ESP-IDF**, and in the Walter's case mostly onto interfaces it

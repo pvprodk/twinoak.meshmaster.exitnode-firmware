@@ -2,7 +2,7 @@
 //
 //   HeartbeatReply(DateTime ServerTime, AgentBudget Budget, int PollIntervalS, bool JobsWaiting,
 //                  UpdateAsk? Update, SettingsReply? Settings, ConsoleReply? Console)
-//   ConsoleReply(ConsoleAsk? Ask)
+//   ConsoleReply(ConsoleAsk? Ask, bool? Follow)
 //   ConsoleAsk(long Id, string Command)
 //   UpdateAsk(long Id, long ReleaseId, string Product, string Version, string Base,
 //             string ExpectedSha256, long Size)
@@ -77,6 +77,7 @@ constexpr size_t kMaxSettingValueLen = 192;      // a value as the console print
 constexpr int kMaxConsoleCommands = 24;         // rows of a board's own list
 constexpr size_t kMaxConsoleCommandLen = 32;    // one of them, as its console spells it
 constexpr size_t kMaxConsoleOutputLen = 8192;   // the most output one result may carry
+constexpr size_t kMaxConsoleLogTextLen = 8192;  // and the most log text one post may carry
 
 // **Where the keys of an ask are put**, which is the caller's RAM and never this library's
 // (task p1.25-77). The library allocates nothing, as it allocates nothing for a kept image: a
@@ -171,12 +172,19 @@ struct ConsoleAsk {
   char command[kMaxConsoleCommandLen + 1] = {0};
 };
 
-// The `console` member of a heartbeat's reply (ConsoleReply): an ask, and nothing else. Absent
-// from every reply that carries none - which is nearly all of them - and from **every** reply to a
-// board that writes no `console` of its own.
+// The `console` member of a heartbeat's reply (ConsoleReply): an ask, whether the log is being
+// followed, or both. Absent from every reply that carries neither - which is nearly all of them
+// - and from **every** reply to a board that writes no `console` of its own.
+//
+// `follow` is `true` **in every reply while a person is following this exit node's log** (task
+// p1.31-89 and meshmaster.dk's task p4.63-293), with or without an `ask` beside it, and absent
+// otherwise. It is a state and not an event: a reply without it ends the follow, the board posts
+// nothing more and forgets where it had got to. The server ends one by itself half an hour after
+// a person started it, so a board that hears nothing hears it that way too.
 struct ConsoleReply {
   bool hasAsk = false;
   ConsoleAsk ask;
+  bool follow = false;
 };
 
 struct HeartbeatReply {
@@ -215,7 +223,8 @@ struct HeartbeatReply {
 
   // The console, after the settings as the record has it (task p1.31-88): absent from every reply
   // to a board that writes no `console` member of its own, which is every consumer that gives the
-  // loop no `IConsoleProvider`, and from every reply to one nobody has asked anything of.
+  // loop no `IConsoleProvider`, and from every reply to one nobody has asked anything of and
+  // nobody is following the log of (task p1.31-89).
   //
   // **A `console` object that is not of the shape above is dropped and the rest of the reply is
   // still taken** - `hasConsole` false and `consoleRefused` true, which the loop logs - for the
