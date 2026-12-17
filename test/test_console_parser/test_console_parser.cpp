@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "console/Parser.h"
+#include "console/PrivateKey.h"
 #include "mesh/Receiver.h"
 #include "observer/Board.h"
 #include "settings/Keys.h"
@@ -768,6 +769,85 @@ TEST(Position, BothKeysAreUnsetByDefaultAndTheirRangesAreTheDegreesOfOne) {
   EXPECT_FALSE(parseLine("set lat").ok);
   EXPECT_STREQ("set lat needs a value: set lat <value>", parseLine("set lat").error);
   EXPECT_FALSE(mm::isSecret(*mm::findKey("lat"))) << "a position is published: it is no secret";
+}
+
+// ------------------------------------------------------------------ the private key (task p1.31-90)
+
+// `get prv.key` and `set prv.key <hex>` are verbs of this grammar and **no row of the key table**:
+// the whole of what they do is src/console/PrivateKey.h, and test/test_private_key holds that.
+
+namespace {
+
+std::string aKeysHex(char fill = 'A') {
+  return std::string(mm::console::kPrvKeyHexLen, fill);
+}
+
+}  // namespace
+
+TEST(PrivateKey, BothSpellingsParseToTheTwoVerbsAndNoKey) {
+  for (const char* name : {"prv.key", "prvkey"}) {
+    const ParseResult got = parseLine((std::string("get ") + name).c_str());
+    ASSERT_TRUE(got.ok) << name << ": " << got.error;
+    EXPECT_EQ(got.command.verb, Verb::GetPrivateKey) << name;
+    EXPECT_EQ(got.command.key, nullptr) << name << ": it is not a key of the table";
+
+    const ParseResult took = parseLine((std::string("set ") + name + " " + aKeysHex()).c_str());
+    ASSERT_TRUE(took.ok) << name << ": " << took.error;
+    EXPECT_EQ(took.command.verb, Verb::SetPrivateKey) << name;
+    EXPECT_EQ(took.command.key, nullptr) << name;
+    EXPECT_EQ(std::string(took.command.value), aKeysHex()) << name;
+  }
+  // And neither name is a key: `get prv.key` is not a `get` of a setting, and the table has no row.
+  EXPECT_EQ(mm::findKey("prv.key"), nullptr);
+  EXPECT_EQ(mm::findKey("prvkey"), nullptr);
+}
+
+TEST(PrivateKey, TheLongestSuchLineFitsTheTwoHundred) {
+  // Deliverable 8: `set prv.key ` is twelve characters and the key is 128, so the longest line this
+  // command can be is 140 - inside the 200 the console takes, with room to spare.
+  const std::string line = "set prv.key " + aKeysHex('f');
+  EXPECT_EQ(line.size(), 140u);
+  EXPECT_LE(line.size(), mm::kMaxLineLen);
+  const ParseResult r = parseLine(line.c_str());
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.command.verb, Verb::SetPrivateKey);
+  EXPECT_EQ(std::string(r.command.value), aKeysHex('f'));
+
+  // A terminal's CR LF after it is taken too, as it is after every other line.
+  const ParseResult withEnding = parseLine((line + "\r\n").c_str());
+  EXPECT_TRUE(withEnding.ok) << withEnding.error;
+}
+
+TEST(PrivateKey, TheShapeIsRefusedInOneLineAndTheSentenceSaysWhich) {
+  const ParseResult none = parseLine("set prv.key");
+  EXPECT_FALSE(none.ok);
+  EXPECT_NE(std::string(none.error).find("needs the key"), std::string::npos) << none.error;
+
+  const ParseResult shortOne = parseLine(("set prv.key " + aKeysHex().substr(0, 127)).c_str());
+  EXPECT_FALSE(shortOne.ok);
+  EXPECT_NE(std::string(shortOne.error).find("128"), std::string::npos) << shortOne.error;
+
+  const ParseResult notHex = parseLine(("set prvkey " + aKeysHex().substr(0, 127) + "g").c_str());
+  EXPECT_FALSE(notHex.ok);
+  EXPECT_NE(std::string(notHex.error).find("hexadecimal"), std::string::npos) << notHex.error;
+
+  // And a refusal is still one line with no `error:` of its own in it: Console.cpp prints that.
+  for (const ParseResult* r : {&none, &shortOne, &notHex}) {
+    EXPECT_EQ(std::string(r->error).find("error:"), std::string::npos) << r->error;
+    EXPECT_EQ(r->command.verb, Verb::Empty);
+  }
+}
+
+TEST(PrivateKey, TheValueOfASetOfItIsEchoedAsAsterisks) {
+  // The one rule, host-portable since task p1.31-90 so that this test can hold it: the four secrets
+  // of the table, every other name of one, and the private key - which is in no table.
+  EXPECT_TRUE(mm::secretValueIsBeingTyped("set prv.key AB", 14));
+  EXPECT_TRUE(mm::secretValueIsBeingTyped("set prvkey AB", 13));
+  EXPECT_TRUE(mm::secretValueIsBeingTyped("set wifi.pass h", 15));
+  EXPECT_TRUE(mm::secretValueIsBeingTyped("set wifi.pwd h", 14));
+  EXPECT_FALSE(mm::secretValueIsBeingTyped("set prv.key", 11)) << "the key is still being typed";
+  EXPECT_FALSE(mm::secretValueIsBeingTyped("get prv.key", 11));
+  EXPECT_FALSE(mm::secretValueIsBeingTyped("set radio.tx 20", 15));
 }
 
 int main(int argc, char** argv) {

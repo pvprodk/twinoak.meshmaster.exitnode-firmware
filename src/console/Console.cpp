@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <agent/Credentials.h>  // mm::wipeBytes: the typed line is forgotten after every command
 #include <agent/Log.h>
 
 #include "StreamOut.h"
@@ -32,19 +33,9 @@ void Console::loop() {
 }
 
 bool Console::secretValueIsBeingTyped() const {
-  // "set <key> " where the key is a secret - by the table, so that every secret key is redacted
-  // and so is every other name of one (`wifi.pwd` is wifi.pass, Keys.cpp).
-  static const char kSet[] = "set ";
-  const size_t setLen = sizeof kSet - 1;
-  if (len_ <= setLen || std::strncmp(line_, kSet, setLen) != 0) return false;
-  char name[32];
-  size_t n = 0;
-  size_t i = setLen;
-  for (; i < len_ && line_[i] != ' ' && n + 1 < sizeof name; i++) name[n++] = line_[i];
-  name[n] = '\0';
-  if (i >= len_ || line_[i] != ' ') return false;  // the key is still being typed
-  const KeyDef* key = findKey(name);
-  return key != nullptr && isSecret(*key);
+  // One rule, in the host-portable parser since task p1.31-90 so that the native tests hold it:
+  // the four secrets of the key table, every other name of one, and `prv.key`.
+  return mm::secretValueIsBeingTyped(line_, len_);
 }
 
 void Console::takeChar(char c) {
@@ -58,6 +49,9 @@ void Console::takeChar(char c) {
     io_->print("\r\n");
     line_[len_] = '\0';
     runLine();
+    // And the line is forgotten, every time: this buffer has just held whatever was typed, which
+    // for `set prv.key` is a private key and for `set wifi.pass` a passphrase (task p1.31-90).
+    mm::wipeBytes(line_, sizeof line_);
     len_ = 0;
     prompt();
     return;
@@ -101,6 +95,8 @@ void Console::help() {
               kApplyWord);
   io_->printf("  update %s         switch to whatever lies in the other slot, on trial like any other\r\n", kBackWord);
   io_->printf("  erase %s       forget every setting; the identity stays\r\n", kEraseWord);
+  io_->println("  get prv.key         print this board's private key, as MeshCore's own console prints it (this cable only)");
+  io_->println("  set prv.key <hex>   take a private key, 128 hex characters; it is stored and used from the next reboot");
   io_->println("  get mqtt.presets    the broker presets an mqttN.preset can name");
   io_->println("  get mqtt.status     the observer's broker slots (two on either board): state, since, published, dropped, last error");
   io_->println("  get flood.scope     the region every flood carries, its transport key and the code of an example payload");
@@ -142,7 +138,8 @@ void Console::runLine() {
     io_->printf("error: line too long (%u characters at most)\r\n", static_cast<unsigned>(kMaxLineLen));
     return;
   }
-  const ParseResult r = parseLine(line_);
+  // Not const: a `set prv.key` wipes the key out of this copy below (task p1.31-90).
+  ParseResult r = parseLine(line_);
   if (!r.ok) {
     io_->printf("error: %s\r\n", r.error);
     return;
@@ -240,6 +237,15 @@ void Console::runLine() {
       return;
     case Verb::UpdateBack:
       if (host_.updateBack) host_.updateBack(*io_);
+      return;
+    // The identity's own two (task p1.31-90). Neither is a setting, so neither goes near the store
+    // above: `get` prints the key the board is running on and `set` writes one for its next boot.
+    case Verb::GetPrivateKey:
+      if (host_.getPrivateKey) host_.getPrivateKey(*io_);
+      return;
+    case Verb::SetPrivateKey:
+      if (host_.setPrivateKey) host_.setPrivateKey(r.command.value, *io_);
+      mm::wipeBytes(r.command.value, sizeof r.command.value);  // the parser's copy of the key
       return;
   }
 }

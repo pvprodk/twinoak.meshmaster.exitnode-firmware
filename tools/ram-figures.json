@@ -22,16 +22,16 @@
   ],
   "boards": {
     "heltec_v3": {
-      "measured": "task p1.31-89: the log's follower, the ring's storage pointer and the loop's two members",
-      "total": 202276,
+      "measured": "task p1.31-90: the identity stored and waiting for a restart, and the private key's two commands",
+      "total": 202300,
       "sections": {
         ".dram0.data": 83612,
-        ".dram0.bss": 118664,
+        ".dram0.bss": 118688,
         ".noinit": 0
       },
-      "fill": 327,
+      "fill": 330,
       "archives": {
-        "src/main.cpp": 124525,
+        "src/main.cpp": 124546,
         "libagent-core.a": 17997,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,
@@ -144,16 +144,16 @@
       }
     },
     "heltec_v4": {
-      "measured": "task p1.31-89: the log's follower, the ring's storage pointer and the loop's two members",
-      "total": 202124,
+      "measured": "task p1.31-90: the identity stored and waiting for a restart, and the private key's two commands",
+      "total": 202148,
       "sections": {
         ".dram0.data": 83388,
-        ".dram0.bss": 118736,
+        ".dram0.bss": 118760,
         ".noinit": 0
       },
-      "fill": 342,
+      "fill": 345,
       "archives": {
-        "src/main.cpp": 124525,
+        "src/main.cpp": 124546,
         "libagent-core.a": 17997,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,
@@ -265,16 +265,16 @@
       }
     },
     "thinknode_m7": {
-      "measured": "task p1.31-89: the log's follower, the ring's storage pointer and the loop's two members",
-      "total": 199772,
+      "measured": "task p1.31-90: the identity stored and waiting for a restart, and the private key's two commands",
+      "total": 199788,
       "sections": {
         ".dram0.data": 82836,
-        ".dram0.bss": 116936,
+        ".dram0.bss": 116952,
         ".noinit": 0
       },
-      "fill": 318,
+      "fill": 313,
       "archives": {
-        "src/main.cpp": 124588,
+        "src/main.cpp": 124609,
         "libagent-core.a": 17997,
         "libnet80211.a": 10653,
         "src/agent/AgentClient.cpp": 9488,

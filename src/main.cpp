@@ -58,6 +58,7 @@
 #include "console/CaptureStream.h"
 #include "console/Followed.h"
 #include "console/Console.h"
+#include "console/PrivateKey.h"
 #include "console/StreamOut.h"
 #include "mesh/AgentMesh.h"
 #include "mesh/Receiver.h"
@@ -228,6 +229,14 @@ bool display_ok = false;
 // The identity as 64 lowercase hex, made once at boot: what the heartbeat sends as
 // companionPublicKey and what `status` prints.
 char public_key_hex[2 * PUB_KEY_SIZE + 1] = {0};
+
+// And, while a `set prv.key` has been taken and the board has not been restarted into it (task
+// p1.31-90): the identity that is stored and is not running. Nothing of the mesh, the observer's
+// sign-in or the heartbeat reads this - all three run on the key the board came up with, which is
+// `public_key_hex` above - and its one reader is `status`' identity line, which says a new one is
+// waiting for a reboot. It is the first twelve characters of the **public** key's hex, which is
+// what names an identity on the exit node's page; no private byte of anything is ever held here.
+char stored_identity_short[mm::console::kShortKeyHexLen + 1] = {0};
 
 uint32_t clockForLog() { return agentClock.now(); }
 
@@ -570,6 +579,88 @@ void publicKeyHex(char* out, size_t cap) {
   std::snprintf(out, cap, "%s", public_key_hex[0] != 0 ? public_key_hex : "none");
 }
 
+// ---- the private key over USB, and nowhere else (task p1.31-90) -----------------------------
+//
+// The two commands of `src/console/PrivateKey.h` and the four seams they run over, each of them
+// MeshCore's own code at the pin: `mesh::LocalIdentity` for the curve and the public key it
+// derives, and the `identity_store` above for the file - which is the very file the companion
+// firmware keeps an identity in, so a key read off a MeshCore node is taken here and a key taken
+// here is read by that firmware.
+//
+// **Nothing between this sentinel and the one that closes the block may name the log, the ring,
+// the display, the heartbeat or the uplink.** `test/test_private_key` reads the lines between the
+// two for those names, the way `test/test_credentials` reads the modules a repeater's password
+// passes through: the key is written to the port that asked for it and goes nowhere else at all.
+
+void keyDerivePublic(void*, const uint8_t* prv, uint8_t* pub) {
+  mesh::LocalIdentity id;
+  id.readFrom(prv, mm::console::kPrvKeyBytes);  // 64 bytes in: it derives the public key
+  std::memcpy(pub, id.pub_key, mm::console::kPubKeyBytes);
+  id = mesh::LocalIdentity();  // whose constructor zeroes the private key again
+}
+
+bool keyValidate(void*, const uint8_t* prv) { return mesh::LocalIdentity::validatePrivateKey(prv); }
+
+bool keyStore(void*, const uint8_t* prv) {
+  mesh::LocalIdentity id;
+  id.readFrom(prv, mm::console::kPrvKeyBytes);
+  const bool ok = identity_store.save("_main", id);
+  id = mesh::LocalIdentity();
+  return ok;
+}
+
+bool keyReadBack(void*, uint8_t* prv) {
+  mesh::LocalIdentity id;
+  if (!identity_store.load("_main", id)) return false;
+  const bool ok = id.writeTo(prv, mm::console::kPrvKeyBytes) == mm::console::kPrvKeyBytes;
+  id = mesh::LocalIdentity();
+  return ok;
+}
+
+// `get prv.key`: the key the board is running on, as MeshCore's own console prints it - the same
+// 64 bytes, the same uppercase hex, the same 128 characters (CommonCLI.cpp:724-728 at the pin).
+void printPrivateKey(Stream& out) {
+  if (!identity_ok) {
+    out.println("error: get prv.key: this board has no identity to print");
+    return;
+  }
+  uint8_t prv[mm::console::kPrvKeyBytes] = {0};
+  char hex[mm::console::kPrvKeyHexLen + 1] = {0};
+  if (the_mesh.self_id.writeTo(prv, sizeof prv) == sizeof prv) {
+    mm::console::toHexUpper(hex, prv, sizeof prv);
+    out.printf("prv.key %s\r\n", hex);
+  } else {
+    out.println("error: get prv.key: the identity could not be read");
+  }
+  out.flush();  // on the wire before either buffer is forgotten
+  mm::wipeBytes(prv, sizeof prv);
+  mm::wipeBytes(hex, sizeof hex);
+}
+
+// `set prv.key <hex>`: taken for the next restart, never for this one. The identity the board is
+// running on is handed in so that a store which did not keep can be put back byte for byte.
+void takePrivateKey(const char* hex, Stream& out) {
+  uint8_t old[mm::console::kPrvKeyBytes] = {0};
+  const bool haveOld = identity_ok && the_mesh.self_id.writeTo(old, sizeof old) == sizeof old;
+
+  mm::console::IdentityKeep keep;
+  keep.derivePublic = &keyDerivePublic;
+  keep.validate = &keyValidate;
+  keep.store = &keyStore;
+  keep.readBack = &keyReadBack;
+
+  const mm::console::KeySetResult r = mm::console::setPrivateKey(hex, keep, haveOld ? old : nullptr);
+  mm::wipeBytes(old, sizeof old);
+  if (r.stored()) {
+    std::snprintf(stored_identity_short, sizeof stored_identity_short, "%.*s",
+                  static_cast<int>(mm::console::kShortKeyHexLen), r.publicHex);
+  }
+  out.printf("%s\r\n", r.line);
+  out.flush();
+}
+
+// ---- end of the private key over USB ---------------------------------------------------------
+
 // ---- the console's commands -----------------------------------------------------------------
 
 void formatUptime(char* out, size_t cap) {
@@ -668,6 +759,11 @@ void printStatus(Stream& out) {
              trial);
   out.printf("board     %s, %s, up %s\r\n", mm::boardName(), board.getResetReasonString(board.getResetReason()), uptime);
   out.printf("identity  %s%s\r\n", key, identity_ok ? "" : (radio_ok ? "" : " (radio init failed, none made)"));
+  // A key taken over the cable is used from the next restart and not before (task p1.31-90), so
+  // the line above is still what this board is on the air as, and this one is what it will be.
+  if (stored_identity_short[0] != 0) {
+    out.printf("          a new identity is stored: %s, reboot to use it\r\n", stored_identity_short);
+  }
 
   if (radio_ok) {
     const mm::MeshCounters& c = the_mesh.counters();
@@ -1731,7 +1827,8 @@ void setup() {
                           &printWifi,     &doReboot,     &onSettingChanged, &onErased,
                           &printMqttStatus, &printKeyNote, &printDiscoverScopes,
                           &printUpdate,   &printUpdateSlot,  &printUpdateFetch,
-                          &printUpdateApply, &printUpdateBack};
+                          &printUpdateApply, &printUpdateBack,
+                          &printPrivateKey,  &takePrivateKey};
   console.begin(Serial, settings, host);
   // The fetch's three seams (task p1.15-59): the server over the one TLS client every call goes
   // through, the other application slot over the ESP-IDF's OTA writer, and the record in NVS.

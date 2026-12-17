@@ -3,6 +3,10 @@
 #include <cstdio>
 #include <cstring>
 
+#include <agent/Credentials.h>  // mm::wipeBytes: the key is not left in this function's own copy
+
+#include "PrivateKey.h"
+
 namespace mm {
 
 namespace {
@@ -26,6 +30,24 @@ ParseResult accept(Verb verb) {
 }
 
 }  // namespace
+
+bool secretValueIsBeingTyped(const char* line, size_t len) {
+  // "set <key> " where the key is a secret - by the table, so that every secret key is redacted and
+  // so is every other name of one (`wifi.pwd` is wifi.pass, Keys.cpp) - and by name for the private
+  // key, which has no row of that table (src/console/PrivateKey.h).
+  static const char kSet[] = "set ";
+  const size_t setLen = sizeof kSet - 1;
+  if (line == nullptr || len <= setLen || std::strncmp(line, kSet, setLen) != 0) return false;
+  char name[32];
+  size_t n = 0;
+  size_t i = setLen;
+  for (; i < len && line[i] != ' ' && n + 1 < sizeof name; i++) name[n++] = line[i];
+  name[n] = '\0';
+  if (i >= len || line[i] != ' ') return false;  // the key is still being typed
+  if (console::isPrivateKeyName(name)) return true;
+  const KeyDef* key = findKey(name);
+  return key != nullptr && isSecret(*key);
+}
 
 ParseResult parseLine(const char* line) {
   if (line == nullptr) return accept(Verb::Empty);
@@ -158,6 +180,10 @@ ParseResult parseLine(const char* line) {
     }
     if (std::strcmp(rest, "mqtt.presets") == 0) return accept(Verb::Presets);
     if (std::strcmp(rest, "mqtt.status") == 0) return accept(Verb::MqttStatus);
+    // The private key is the identity's and not a setting, so it is answered before the table is
+    // looked in at all (task p1.31-90): there is no row to find, and `get` with no key - which is
+    // the table - therefore never prints it.
+    if (console::isPrivateKeyName(rest)) return accept(Verb::GetPrivateKey);
     const KeyDef* key = findKey(rest);
     if (key == nullptr) {
       if (const char* note = explainKey(rest)) {
@@ -183,6 +209,18 @@ ParseResult parseLine(const char* line) {
     if (*value) {
       *value++ = '\0';
       while (*value && isSpace(*value)) value++;
+    }
+    // The same two names on the way in (task p1.31-90), and before the table for the same reason.
+    // The shape is refused here - 128 hexadecimal characters and nothing else - in the very
+    // sentence src/console/PrivateKey.cpp refuses it with, so there is one of each and not two.
+    if (console::isPrivateKeyName(keyName)) {
+      const char* why = console::privateKeyHexRefusal(value);
+      if (why != nullptr) return refuse("%s", why);
+      static_assert(console::kPrvKeyHexLen <= kMaxValueLen, "the key's hex must fit a Command");
+      ParseResult r = accept(Verb::SetPrivateKey);
+      std::memcpy(r.command.value, value, console::kPrvKeyHexLen + 1);
+      wipeBytes(buf, sizeof buf);  // `value` points into this line's copy; the caller has the key now
+      return r;
     }
     const KeyDef* key = findKey(keyName);
     if (key == nullptr) {
