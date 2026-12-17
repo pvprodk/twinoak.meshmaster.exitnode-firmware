@@ -36,10 +36,11 @@ disagree.
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
 where they were, and the contract fixtures' manifest commit is unchanged. The
 library is **0.7.15** and reads a repeater's replies against MeshCore
-`companion-v1.19.0` (`a2921870`), as 0.7.14 did. One interface is **new and
-additive** (`mm::IConsoleProvider`, below) and `IUplink` has a **new method with
-a body** (`postConsoleResult`): a consumer that never calls the setter compiles,
-overrides nothing new and sends exactly the heartbeat it sent before.
+`companion-v1.19.0` (`a2921870`), as 0.7.14 did. Two interfaces are **new and
+additive** (`mm::IConsoleProvider` and `mm::ILogFollower`, below) and `IUplink`
+has **two new methods with bodies** (`postConsoleResult`, `postConsoleLog`): a
+consumer that never calls the setters compiles, overrides nothing new and sends
+exactly the heartbeat it sent before.
 
 And **one new seam, additive** (task p1.31-88):
 
@@ -63,6 +64,44 @@ And **one new seam, additive** (task p1.31-88):
   `POST /agent/v1/console/{id}/result`. 200 is taken, 404 is an ask the server
   does not know, 400 one it will not store, and each of the three ends the
   posting.
+
+And **one more new seam, additive** (task p1.31-89):
+
+- **`mm::ILogFollower`, with `AgentLoop::setLogFollower(ILogFollower*)`** — the
+  lines of your unit's own log, sent to the server while a person is watching
+  them on its page. Four methods: `canFollowLog()` (which writes the heartbeat's
+  new `console.log`), `onFollowLog(following)` (what every reply said),
+  `logToPost(body, len)` (the bytes of one post, yours to write) and
+  `onLogPosted(taken, notFollowing, refused)`. One new constant,
+  `mm::kLogPostsPerHeartbeat` (4), which is how many posts one answered heartbeat
+  earns, and they take their turn **after** a claimed job's work so that no job
+  waits for one. **This library reads no log line and knows nothing of rings,
+  cursors or what was lost**; it writes nothing about a post at any level, which
+  is deliberate — a line per post is a line to post. It is seen **through the
+  console's own member**, so a consumer that gives a follower but no
+  `IConsoleProvider` writes no `console` at all and is never followed. A consumer
+  that calls neither setter sends the heartbeat it sent before, byte for byte
+  (`test/test_envelopes`).
+- **`IUplink::postConsoleLog(body, len, notFollowing, refused)`** is new and
+  **has a body**, as `postConsoleResult` does: a consumer with no follower never
+  has it called, and one that has a follower overrides it with
+  `POST /agent/v1/console/log`. 200 is taken, 409 is nobody following any more
+  and ends the follow, 400 is a body over a bound, and anything else is the same
+  lines again at the next heartbeat's turn.
+- **Three fields and one struct more on the envelopes.** `mm::HeartbeatConsole`
+  has `bool log`, `mm::ConsoleReply` has `bool follow`, and
+  `mm::writeConsoleLog(const ConsoleLog&, out, cap)` writes the post's body from
+  the new `mm::ConsoleLog{at, run, first, lost, text, textLen}`. New constant
+  `mm::kMaxConsoleLogTextLen` (8 192). **Both new fields are written and read
+  only when they are true or present**, so a consumer that sets neither sends
+  and parses what it did before.
+- **`mm::LogRing` takes its storage and numbers its lines.** `attach(buf, cap)`
+  hands it a buffer of your own — PSRAM on a board that has it — and carries the
+  lines it already held across; `capacity()` says how much it holds,
+  `firstHeldLine()` the number of the oldest line it still has, counted from 1
+  since the start, and `copyLinesFrom(from, out, cap, firstLine, lines)` copies
+  whole lines out of it. **The default is what it always was**: 4 096 bytes of
+  its own, so a `LogRing` nobody attaches anything to behaves exactly as before.
 
 ## v0.7.14
 

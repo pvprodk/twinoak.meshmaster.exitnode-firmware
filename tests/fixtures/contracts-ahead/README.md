@@ -1,10 +1,12 @@
 # The fixtures that wait
 
-**Seven wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Ten wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
-p4.58-282 carries word for word; and the console's six of task p1.31-88, written
+p4.58-282 carries word for word; the console's six of task p1.31-88, written
 from the contract text that repository's task p4.63-291 carries in the same
-words — that pile had not run when this one did. Everything else this side needs is in the
+words — that pile had not run when this one did; and the followed log's three of
+task p1.31-89, from that repository's task p4.63-293, which had not landed on its
+`master` when this one ran. Everything else this side needs is in the
 copied tree ([`tests/fixtures/contracts/`](../contracts/README.md)), which is
 the contract. Ten have waited here and all ten came across the same bytes as the
 lines that had waited — the neighbours result of task p1.15-56 and the update's five of
@@ -31,6 +33,16 @@ now agree. The sync itself is still the next pile's (`tasks/phase-1.31/FOLLOWUPS
 set across also brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample, which are
 that task's to point at the copied tree.
 
+**The log's three were compared on 17 December, off a branch.** meshmaster.dk's
+task p4.63-293 was being written in the clone beside this one while task p1.31-89
+ran: its three generated files were read from that **task branch** and compared
+with the three here, and all three are the same bytes. One of them moved to get
+there — `HeartbeatConsoleLog.json` had been written with the contract's own
+three-line sample of commands, where the generated file carries this board's
+twelve with `log` appended, which is `HeartbeatConsole.json` plus the field. A
+branch is not a contract, so the sync and the byte-for-byte comparison against
+`master` are still owed and are in the pile's `FOLLOWUPS.md` with the other six.
+
 `tools/sync-fixtures.ps1` does not touch this directory and
 [`MANIFEST.txt`](../contracts/MANIFEST.txt) does not list it. The copied tree is
 the contract and stays the contract: when the other side lands,
@@ -53,6 +65,9 @@ first item of the pile's `FOLLOWUPS.md`.
 | `ConsoleAsk.json` | the ask itself: an id and one of the board's own lines | task p4.63-291 |
 | `HeartbeatReplyConsole.json` | the whole reply, **nesting** `ConsoleReply.json`; written in `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings`, and `pollIntervalS` 15, which is the contract's interval while an ask is out | task p4.63-291 |
 | `ConsoleResult.json` | task p1.31-88, the one result: `POST /agent/v1/console/{id}/result` | task p4.63-291 |
+| `ConsoleLog.json` | task p1.31-89, one post of a followed log: `POST /agent/v1/console/log` | task p4.63-293 |
+| `HeartbeatConsoleLog.json` | the same task, a **variant** of `HeartbeatConsole.json` with `log` beside its commands - it nests in nothing and nothing nests it | task p4.63-293 |
+| `ConsoleReplyFollow.json` | the same task, a **variant** of `ConsoleReply.json`'s shape carrying `follow` and no ask | task p4.63-293 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and

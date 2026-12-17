@@ -244,18 +244,32 @@ bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char
   // matches it against its own list and nothing cleverer, and a line nobody could have offered is
   // refused there - but a command that could not even be logged or printed is refused here, before
   // it reaches a provider at all.
+  //
+  // Since task p1.31-89 the member carries a second thing, `follow`, which is a **state**: true
+  // in every reply while a person is following this board's log. It is read whether an ask is
+  // there or not, and a member whose `ask` is not of the shape takes the follow down with it -
+  // such a member says nothing at all, and the loop then leaves a follow exactly as it was
+  // rather than ending it on a member it could not read.
   JsonObjectConst c = obj["console"];
   if (!c.isNull()) {
+    ConsoleReply reply;
+    bool ofTheShape = true;
+    JsonVariantConst follow = c["follow"];
+    if (!follow.isNull()) {
+      if (follow.is<bool>()) {
+        reply.follow = follow.as<bool>();
+      } else {
+        ofTheShape = false;
+      }
+    }
     JsonObjectConst a = c["ask"];
-    if (a.isNull()) {
-      // The member with no ask in it: the server does not send one, and a board has nothing to do
-      // with it. Taken, and `hasAsk` false.
-      r.hasConsole = true;
-    } else {
+    // The member with no ask in it is what every reply of a follow carries, and what a server
+    // that has nothing to ask sends: taken, and `hasAsk` false.
+    if (ofTheShape && !a.isNull()) {
       JsonVariantConst id = a["id"];
       const char* command = a["command"];
       if (!id.is<long long>() || command == nullptr) {
-        r.consoleRefused = true;
+        ofTheShape = false;
       } else {
         const size_t len = std::strlen(command);
         bool printable = len > 0 && len <= kMaxConsoleCommandLen;
@@ -265,16 +279,19 @@ bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char
           }
         }
         if (!printable) {
-          r.consoleRefused = true;
+          ofTheShape = false;
         } else {
-          ConsoleReply reply;
           reply.hasAsk = true;
           reply.ask.id = id.as<long long>();
           std::snprintf(reply.ask.command, sizeof reply.ask.command, "%s", command);
-          r.hasConsole = true;
-          r.console = reply;
         }
       }
+    }
+    if (ofTheShape) {
+      r.hasConsole = true;
+      r.console = reply;
+    } else {
+      r.consoleRefused = true;
     }
   }
   out = r;

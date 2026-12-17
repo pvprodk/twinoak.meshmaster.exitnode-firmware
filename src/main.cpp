@@ -34,6 +34,7 @@
 
 #include <Arduino.h>
 #include <SPIFFS.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include <cinttypes>
@@ -55,6 +56,7 @@
 #include "agent/TlsRoots.h"
 #include "console/Asked.h"
 #include "console/CaptureStream.h"
+#include "console/Followed.h"
 #include "console/Console.h"
 #include "console/StreamOut.h"
 #include "mesh/AgentMesh.h"
@@ -73,6 +75,7 @@
 #include "observer/Observer.h"
 #include "platform/BootMarks.h"
 #include "platform/Handshakes.h"
+#include "platform/LogStorage.h"
 #include "platform/LoopStack.h"
 #include "platform/BootChoice.h"
 #include "platform/Esp32Platform.h"
@@ -196,6 +199,15 @@ mm::SettingsAskKeys settingsAskKeys;
 // and the result's JSON is the only RAM of its own, because it has to survive until the server has
 // taken it.
 mm::console::Asked consoleAsked;
+
+// And who sends the lines of this board's log while a person on that page is following them
+// (task p1.31-89). It is the loop's `ILogFollower`: `log` beside the commands says this build can
+// be followed, every reply says whether somebody is, and the posts are made after the claim's
+// work so that no job waits for one. The machine is portable (src/console/Followed.h) and its
+// seams are the one log ring, the clock and the uplink's own call buffer - **not a byte of RAM of
+// its own**: a post is written in `mm::AgentClient::callScratch()` and is done with by the time
+// the next call needs it.
+mm::console::Followed consoleFollowed;
 
 uint32_t uplinkMemoryFailuresSeen = 0;  // AgentClient::memoryFailures() as last handed to the observer
 uint32_t uplinkCallsSeen = 0;           // KeepAlive's call count as last handed to the observer's gate (task p1.8-31)
@@ -1205,9 +1217,25 @@ void printReboots(Stream& out) {
   }
 }
 
-// `dump`: the last 4 kB of the log, oldest first, whole lines only. The same bytes the port
-// carried, which is the whole of the redaction - a line that could carry a secret here would
-// already have carried it to a terminal (agent/LogRing.h).
+// Where the log ring's sixty-four kilobytes come from on a board that has PSRAM (task p1.31-89,
+// src/platform/LogStorage.h): PSRAM and **never** the internal heap, which is the whole point of
+// the larger ring - a V3 has no PSRAM and no heap to spare, and its profile says so, so this is
+// not called there at all. The `#if` is what keeps `psramFound()` out of an image built for a
+// board without it.
+void* psramForTheLog(size_t bytes) {
+#if defined(BOARD_HAS_PSRAM)
+  if (!psramFound()) return nullptr;
+  return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+  (void)bytes;
+  return nullptr;
+#endif
+}
+
+// `dump`: the whole of the log ring, oldest first, whole lines only - four kilobytes on a board
+// without PSRAM and sixty-four on one with it (task p1.31-89). The same bytes the port carried,
+// which is the whole of the redaction - a line that could carry a secret here would already have
+// carried it to a terminal (agent/LogRing.h).
 void dumpSink(void* ctx, const char* text, size_t len) {
   Stream* out = static_cast<Stream*>(ctx);
   out->write(reinterpret_cast<const uint8_t*>(text), len);
@@ -1216,7 +1244,7 @@ void dumpSink(void* ctx, const char* text, size_t len) {
 void printDump(Stream& out) {
   const mm::LogRing& ring = mm::logRing();
   out.printf("log       %u of %u bytes, %lu line(s) written, %lu overwritten\r\n",
-             static_cast<unsigned>(ring.size()), static_cast<unsigned>(mm::LogRing::kCapacity),
+             static_cast<unsigned>(ring.size()), static_cast<unsigned>(ring.capacity()),
              static_cast<unsigned long>(ring.lines()), static_cast<unsigned long>(ring.dropped()));
   if (ring.empty()) {
     out.println("---- nothing logged yet ----");
@@ -1461,6 +1489,11 @@ void setup() {
     storageHealth.settingsCouldNotBeOpened();
   }
   applyLogSettings();
+  // And how much log this board's ring holds (task p1.31-89): its own four kilobytes where there
+  // is no PSRAM, as every board had before, and sixty-four kilobytes of PSRAM on a V4 or an M7, so
+  // that a follow of ten minutes at `debug` is still there to be read. Here, where the log has a
+  // sink and its level and almost nothing has been written - and what has been is carried over.
+  mm::platform::attachLogRing(mm::logRing(), mm::observer::boardProfile(), &psramForTheLog);
   // The first mark of the start (task p1.32-92): the settings are open and nothing else has
   // allocated yet, so this is the heap a board begins from.
   mm::platform::markBoot(mm::platform::BootMark::SettingsOpen);
@@ -1668,6 +1701,22 @@ void setup() {
     consoleSeams.captureCap = mm::settings::kCallScratchCap;
     consoleAsked.begin(consoleSeams);
     agent.setConsoleProvider(&consoleAsked);
+  }
+  // And the log a person may follow from the same page (task p1.31-89): the loop writes `log`
+  // beside the commands, hands over what every reply said about somebody following, and posts the
+  // lines this object hands it - after the claim's work, so that no job waits for a post. The
+  // ring is the one the log writes to, and a post is written in `mm::AgentClient::callScratch()`:
+  // the same buffer, free for the same reason, since it is built and posted inside one pass of
+  // `agent.loop()` with nothing of the uplink in flight. `run` is the platform's own random
+  // number, drawn once here, and it is how a page tells a restart from a gap in the lines.
+  {
+    mm::console::Followed::Seams followSeams;
+    followSeams.ring = &mm::logRing();
+    followSeams.epoch = &clockForLog;
+    followSeams.scratch = mm::AgentClient::callScratch();
+    followSeams.scratchCap = mm::settings::kCallScratchCap;
+    consoleFollowed.begin(followSeams, platform.random());
+    agent.setLogFollower(&consoleFollowed);
   }
   if (!server.configured()) LOG_I("server: not configured; set meshmaster.token (meshmaster.url is https://meshmaster.dk unless set)");
 #ifdef DISPLAY_CLASS

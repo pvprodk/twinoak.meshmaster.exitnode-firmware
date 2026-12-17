@@ -68,6 +68,14 @@
 // library knows nothing of slots, releases, signatures or trials, and a consumer that gives no
 // provider sends the heartbeat it sent before, byte for byte, reads no ask and makes no call.
 //
+// **The log followed, since task p1.31-89.** One field more of that member and one more call: a
+// consumer that can send the lines of its log gives the loop an `ILogFollower`, the loop writes
+// `log` beside the commands, hands over what every reply said about a person following, and posts
+// the lines the follower hands it to `POST /agent/v1/console/log` - at most four posts after one
+// heartbeat, after the claim's work, so that no job waits for one. This library reads no line and
+// knows nothing of rings, cursors or what was lost, and a consumer that gives no follower writes
+// no `log`, hears nothing and makes no call.
+//
 // **The console, since task p1.31-88.** One more optional member of the heartbeat and one more
 // call: a consumer that can be asked what its console would print gives the loop an
 // `IConsoleProvider`, the loop writes the list of lines the provider offers, hands it the ask a
@@ -569,6 +577,60 @@ class IConsoleProvider {
   ~IConsoleProvider() {}
 };
 
+// How many posts of a followed log may follow one heartbeat (task p1.31-89; the contract's *at
+// most four posts after one heartbeat*). One a pass of `loop()`, so a job, a claim and a batch all
+// have their turn between two of them, and only a post that was **taken** earns another: a post
+// that did not go through, one the server refused and one answered *nobody is following* each end
+// this heartbeat's turn.
+constexpr int kLogPostsPerHeartbeat = 4;
+
+// Who follows this board's log, and where its lines go (task p1.31-89; meshmaster.dk's task
+// p4.63-293). The sixth optional seam, beside the observer, the counters, the update, the settings
+// and the console: a consumer that can send its log gives the loop one of these, and the loop
+// carries three things between it and the server and decides none of them - whether this build can
+// follow its log at all (the heartbeat's `console.log`), what every reply said about a person
+// following it, and the posts themselves.
+//
+// **This library does not know what a log line is** and does not read one: the bytes of a post are
+// the follower's, written out of the ring it holds (`src/console/Followed.h` here), and nothing of
+// them is logged, counted or looked at on the way through.
+//
+// A consumer that gives none sends the heartbeat it sent before, byte for byte - no `log` beside
+// its commands - and this route is never called. **It is seen through the console's own member**,
+// because that is where the contract puts it: a consumer that gives a follower but no
+// `IConsoleProvider` writes no `console` at all and is therefore never followed.
+//
+// **The follow's turn is `loop()`'s**, after the claim's work (`doConsoleLog`), so that no job
+// ever waits for a post of the log. A device that sleeps has nobody watching its log while it
+// sleeps, so `wake()` has no step for this and a sleeping consumer gives no follower.
+class ILogFollower {
+ public:
+  // Whether this build can follow its log at all: the heartbeat's `console.log`, written only
+  // beside a `console` member and only when this is true. False is a board whose log is its
+  // cable's, and such an exit node is never followed.
+  virtual bool canFollowLog() = 0;
+
+  // What an answered heartbeat's reply said: true while a person is following, false otherwise -
+  // which **ends** a follow, posts and cursor and all. Called once per answered heartbeat whose
+  // `console` member could be read, and **not at all** for one that could not: a member this agent
+  // cannot read says nothing, and a follow is left exactly as it was rather than ended on it.
+  virtual void onFollowLog(bool following) = 0;
+
+  // The next post's body, as `mm::writeConsoleLog` wrote it, or false when there is nothing to
+  // send - which is the usual answer, and the answer of every board nobody follows. The bytes are
+  // the follower's and must stay valid until `onLogPosted` has been called.
+  virtual bool logToPost(const char*& body, size_t& len) = 0;
+
+  // What that post came to: `taken` for the 200 - the next post starts after those lines -
+  // `notFollowing` for the 409 and `refused` for the 400 a field over its bound earns. False three
+  // times is a post that did not go through, and then the same lines go again at the next
+  // heartbeat's turn while the ring still holds them.
+  virtual void onLogPosted(bool taken, bool notFollowing, bool refused) = 0;
+
+ protected:
+  ~ILogFollower() {}
+};
+
 class AgentLoop {
  public:
   using Counters = AgentCounters;
@@ -622,6 +684,12 @@ class AgentLoop {
   // The RAM is the provider's, as an update provider's result body is: this library allocates
   // nothing and holds no buffer for a console.
   void setConsoleProvider(IConsoleProvider* provider) { consoleProvider_ = provider; }
+
+  // Who follows this board's log (ILogFollower above; task p1.31-89). Optional and additive:
+  // nullptr - the default - is a consumer whose log is its cable's, and its heartbeat does not
+  // change by a byte. May be set and unset at any time. The RAM is the follower's: this library
+  // allocates nothing and holds no buffer for a log.
+  void setLogFollower(ILogFollower* follower) { logFollower_ = follower; }
 
   void loop();
 
@@ -783,6 +851,10 @@ class AgentLoop {
   // The one result of a console ask, at every heartbeat's turn until the server takes it, cannot
   // find it or will not store it (task p1.31-88). `loop()`'s step; a wake has none.
   void doConsoleResult();
+  // One post of a followed log, after the claim's work and at most `kLogPostsPerHeartbeat` times
+  // after one heartbeat (task p1.31-89). True when a post was made, whatever came of it.
+  // `loop()`'s step; a wake has none.
+  bool doConsoleLog();
   // One observation batch, bounded by what a wake may still post (the ledger's `bytesLeft`): a
   // batch that will not fit is shortened until it does, and `loop()`, whose ledger has no
   // bounds, sends the batch it always sent.
@@ -890,6 +962,11 @@ class AgentLoop {
   IConsoleProvider* consoleProvider_ = nullptr;  // nullptr: no `console` member, no ask, no post
   HeartbeatConsole console_;
   bool consoleDue_ = false;      // a heartbeat was answered: the result, if one waits, goes next
+
+  // The followed log (task p1.31-89). The follower's own, as the console's is; what this holds of
+  // it is how many posts this heartbeat has left, and not one byte of a line.
+  ILogFollower* logFollower_ = nullptr;  // nullptr: no `log` in the member, nothing heard, no post
+  int logPostsLeft_ = 0;
 
   ObservationRing ring_;
   Counters counters_;
