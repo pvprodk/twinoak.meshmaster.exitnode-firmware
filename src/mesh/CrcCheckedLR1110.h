@@ -1,0 +1,64 @@
+// The ThinkNode M7's radio class: MeshCore's CustomLR1110, receiving with the CRC-error and
+// header-error interrupts enabled.
+//
+// Why. MeshCore's CustomLR1110::startReceive() (src/helpers/radiolib/CustomLR1110.h at the pin)
+// asks RadioLib for RADIOLIB_IRQ_RX_DEFAULT_MASK, which is RX_DONE alone, and RadioLib 7.8.1's
+// LR11x0 programs SetDioIrqParams with `irqFlags & irqMask` (LR11x0.cpp, the staged Rx mode) - so
+// the only interrupt the LR1110 is asked for is RX_DONE. LR11x0::readData() then decides whether
+// a frame failed its payload CRC by reading CRC_ERR from the IRQ status. If the chip only flags
+// the interrupts it was asked for - which is how the SX126x behaves (RadioLib #80/#81, 2019) - a
+// CRC failure is never seen, and the frame is handed to the mesh as good.
+//
+// An observer M7 shows the symptom. 13.5 hours of one (DK_7451_Sunds_OBS, 0.7.13, MeshCore
+// v1.19.0-a292187), captured from its MQTT feed: every advert received at an SNR of -12 dB or
+// better verifies (350 of 350), every advert below -12 dB fails its Ed25519 signature (16 of 16,
+// all between -12.2 and -14.2 dB). 14 of the 16 are damaged copies - 7 to 66 bytes of the advert
+// wrong, path differences from other relays not counted - of an advert the same node heard intact
+// within seconds; in two of them the path-length byte itself is damaged, so the observer
+// publishes advert bytes as hops. A 16-bit CRC passes a damaged frame about once in 65 536 times,
+// which is why the mask is the suspect - an inference, not yet confirmed on hardware. The
+// upstream no-CRC-header fix (c79500e6, in v1.19.0) is in that image and does not catch these:
+// their header says the CRC is there. (Evidence: meshcore-dev/MeshCore#4122.)
+//
+// What. The same startReceive() as upstream's, with CRC_ERR and HEADER_ERR added to the mask, so
+// that `flags & mask` enables them. Both end a reception, so the extra DIO edge lands where
+// RX_DONE would: recvRaw() reads, LR11x0::readData() returns RADIOLIB_ERR_CRC_MISMATCH, the frame
+// is dropped and counted in n_recv_errors, and Rx restarts. PREAMBLE_DETECTED and HEADER_VALID
+// are deliberately not added: they fire in the middle of a packet, and an interrupt then would
+// make recvRaw() read a frame that is not finished.
+//
+// How it reaches the variant. variants/thinknode_m7/target.cpp declares `RADIO_CLASS radio`, and
+// RADIO_CLASS is a build flag ([env:thinknode_m7]), so this class is selected by a line rather
+// than by editing a file of upstream's. target.cpp includes nothing of ours, so [env:thinknode_m7]
+// force-includes this header with -include; the guard below makes it nothing in a C file, and
+// in any translation unit that cannot see MeshCore's headers (a third-party library's), and the
+// system_header pragma keeps -Werror about our code, as src/mesh/MeshCoreHeaders.h does.
+//
+// When to remove it. When MeshCore's own CustomLR1110 enables these interrupts (or RadioLib's
+// LR11x0 stops masking the flags with the mask), and the pin moves past it: drop the -include and
+// set RADIO_CLASS back to CustomLR1110.
+
+#pragma once
+
+#pragma GCC system_header
+
+#if defined(__cplusplus) && defined(__has_include)
+#if __has_include(<helpers/radiolib/CustomLR1110.h>)
+
+#include <RadioLib.h>
+#include <helpers/radiolib/CustomLR1110.h>
+
+class CrcCheckedLR1110 : public CustomLR1110 {
+public:
+  CrcCheckedLR1110(Module* mod) : CustomLR1110(mod) { }
+
+  int16_t startReceive() override {
+    return LR1110::startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF,
+                                RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
+                                RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_CRC_ERR) | (1UL << RADIOLIB_IRQ_HEADER_ERR),
+                                0);
+  }
+};
+
+#endif
+#endif
