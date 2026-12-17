@@ -30,6 +30,12 @@
 //   update fetch <id>        fetch release <id> from the server into the other slot and judge it
 //   update apply             switch to the judged image and restart; it then runs on trial
 //   update back              switch to whatever lies in the other slot, on trial like any other
+//   get prv.key              print this board's private key, as MeshCore's own console prints it
+//   set prv.key <hex>        take a private key; it is stored and used from the next restart
+//
+// The last two are the identity's and not a setting (task p1.31-90, src/console/PrivateKey.h):
+// there is no row of settings/Keys.h for them, which is why they are verbs of their own here.
+// `prvkey` is understood as another name for `prv.key`, the way `wifi.pwd` is `wifi.pass`.
 //
 // Since task p1.7-26 the lines of the observer firmware's Danish guide are understood as well:
 // `set wifi.pwd ...` is `set wifi.pass ...` (Keys.cpp, findKey), and `set timezone ...` and
@@ -71,6 +77,8 @@ enum class Verb : unsigned char {
   UpdateFetch, // `update fetch <id>`: fetch release <id> into the other slot and judge it (task p1.15-59)
   UpdateApply, // `update apply`: switch to the judged image and restart; it runs on trial (task p1.15-60)
   UpdateBack,  // `update back`: switch to whatever lies in the other slot, on trial like any other (task p1.16-64)
+  GetPrivateKey,  // `get prv.key`: the private key as MeshCore prints it, on the cable only (task p1.31-90)
+  SetPrivateKey,  // `set prv.key <hex>`: take one; `value` holds the 128 hexadecimal characters
 };
 
 struct Command {
@@ -91,6 +99,20 @@ struct ParseResult {
 
 ParseResult parseLine(const char* line);
 
+// Whether what has been typed so far is **the value of a secret**, and is therefore echoed as one
+// asterisk a character rather than as itself: `set <key> ` where the key is one of the four secrets
+// of `settings/Keys.h` - by the table, so every other name of one is redacted too (`wifi.pwd` is
+// `wifi.pass`) - or `set prv.key `, the private key, which is in no table at all (task p1.31-90).
+//
+// `len` is how many characters have been typed, without a NUL. False while the key itself is still
+// being typed: a name is not a secret until the space after it has been typed.
+//
+// Here and not in `Console.cpp` since task p1.31-90, for the same reason `describeEverySetting` is
+// in `Keys.cpp` since task p1.31-88: the rule is then one the native tests hold
+// (`test/test_console_parser`, `test/test_private_key`) and not a line of a board-only file that
+// nothing can reach.
+bool secretValueIsBeingTyped(const char* line, size_t len);
+
 // The confirmation word `erase` needs, so the help text and the test say the same thing.
 constexpr const char* kEraseWord = "confirm";
 
@@ -103,5 +125,10 @@ constexpr const char* kBackWord = "back";
 // A release id is digits and nothing else, at most this many: it becomes a path on the wire
 // (src/update/Fetch.h, releaseIdIsSane, which the board applies again before it asks).
 constexpr size_t kMaxReleaseIdLen = 10;
+
+// `set prv.key ` and 128 hexadecimal characters is 140, which is inside the 200 this console
+// takes - the one line of this grammar that comes anywhere near the limit (task p1.31-90,
+// deliverable 8; test/test_console_parser types the longest of them).
+static_assert(sizeof("set prv.key ") - 1 + 2 * 64 <= kMaxLineLen, "set prv.key must fit one line");
 
 }  // namespace mm

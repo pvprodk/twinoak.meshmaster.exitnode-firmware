@@ -316,6 +316,26 @@ TEST(TheRefusals, AreOneLine) {
   EXPECT_EQ(output.find("\r\n"), output.size() - 2) << output;
 }
 
+// And the private key is refused like anything else off the list (task p1.31-90): it is on the cable
+// and nowhere else, so there is no row for it here and nothing of it can be asked for.
+TEST(TheRefusals, ThePrivateKeyIsNotALineThisBoardAnswersForTheServer) {
+  for (const char* line : {"get prv.key", "get prvkey", "set prv.key", "prv.key"}) {
+    Board board;
+    board.ask(90, line);
+    const std::string body = board.body();
+    ASSERT_FALSE(body.empty()) << "[" << line << "] was not answered at all";
+    const std::string output = outputOf(body);
+    EXPECT_EQ(output.rfind("error:", 0), 0u) << "[" << line << "] -> " << output;
+    EXPECT_TRUE(board.printer.printed.empty()) << "[" << line << "] ran a row";
+    EXPECT_EQ(mm::console::rowOf(line), -1) << line;
+  }
+  // No row of the table is the key, and no row's line mentions it.
+  for (int i = 0; i < mm::console::kRowCount; i++) {
+    EXPECT_EQ(std::string(mm::console::kAnswered[i]).find("prv"), std::string::npos)
+        << mm::console::kAnswered[i];
+  }
+}
+
 // ---- one ask at a time, and the same id once ----------------------------------------------------
 
 TEST(OneAtATime, TheSameIdInThreeRepliesRunsOnce) {

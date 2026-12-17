@@ -3,8 +3,8 @@
 The board is provisioned, watched and reset over its USB serial port: 115 200
 baud, one command per line, a `>` prompt. Any terminal will do
 (`pio device monitor -b 115200`, PuTTY, `screen`). Typed characters are echoed
-by the board, so leave local echo off; the value of `set wifi.pass` and
-`set meshmaster.token` echoes as asterisks.
+by the board, so leave local echo off; the value of `set wifi.pass`,
+`set meshmaster.token` and `set prv.key` echoes as asterisks.
 
 The parser is a pure function (`src/console/Parser.cpp`) and every line shape
 and every refusal below has a native test (`test/test_console_parser`). The
@@ -35,6 +35,8 @@ test, so it is the session the console accepts, line for line.
 | `update apply` | switch to the image `update fetch` judged, and restart into it. It is refused in a sentence - and nothing at all is switched - when the other slot holds nothing judged, when the bytes in the slot no longer hash to what the record says was judged, when an update is already in hand, or when this board has no second slot. Otherwise the record of the update is written, then the boot choice, then what waits in RAM for the server is given its one try, and then the board restarts. **The new image then has ten minutes to prove itself**: the mesh started, the WiFi joined with the clock set off the network, and a heartbeat answered `2xx`. All three and it is kept - `update` says `committed`; ten minutes without them, or a crash, the watchdog or a power cut during them, and the old image runs again by itself and `update` says `rolled back` with what was missing. `status` says *on trial* in its first line while it is. A trial that failed and that **nothing could send back** - the framework refused to mark the image invalid and the board came up in it again, with a boot choice that could not be set back either - says `stuck`, never `rolled back`, and names the version that is running: nothing is called rolled back before the board is back (task p1.16-64). Nothing of this needs the network afterwards and nothing of it can be left half done: the record is finished by the boot after the trial, whichever image that is ([`field.md` §9](field.md#9-updating-a-board-that-is-already-in-the-field)) |
 | `update back` | switch to whatever lies in the slot that is **not** running, and restart into it on trial like any other, with the same ten minutes and the same three conditions as `update apply`. **This is the way back to the release before**: a board that has taken an update runs from the second slot and the first still holds the firmware it was switched from, and flashing that release again over USB does nothing, because the bytes of a slot are the same whether they were flashed a minute ago or have lain there since the update - so the board says what it found at its boot and waits to be asked. It is refused in a sentence, and nothing at all is switched, when an update meshmaster.dk asked for is in hand, when a fetch is running, when a firmware is on trial or an update has not been restarted into yet, when this board has one application slot, when the other slot holds nothing this firmware would boot, when it holds an image with no descriptor (every release older than the second slot: only a merged image over USB reaches one of those, and the identity goes with it) and when it holds another product or another board's firmware. A trial it fails ends in the image the command was typed in ([`field.md` §9](field.md#9-updating-a-board-that-is-already-in-the-field)) |
 | `erase confirm` | forget every setting. The identity is not a setting and stays, so the exit node keeps its key on meshmaster.dk. Without the word, `erase` refuses and says what the word is |
+| `get prv.key` | print this board's private key, as MeshCore's own console prints it: 128 uppercase hexadecimal characters, the cable only ([below](#the-private-key-over-usb)). `prvkey` is the same command |
+| `set prv.key <hex>` | take a private key, echoed as asterisks while it is typed. It is stored, read back and compared, and used **from the next restart**; the answer names the new identity and says to reboot ([below](#the-private-key-over-usb)) |
 | `get flood.scope` | the region every flood carries, and a second line with the region's transport key and the code of a fixed example payload, so two boards can be compared (task p1.8-32, below) |
 | `get mqtt.presets` | the broker presets an `mqttN.preset` can name — `meshview`, `meshmapper`, `custom`, `none` — with each one's broker and sign-in (task p1.7-26) |
 | `get mqtt.status` | the observer's broker slots — two on all three boards (tasks p1.8-31, p1.9-37 and p1.28-81) — one line each: preset or host, state (`waiting-for-wifi`, `waiting-for-clock`, `waiting-for-heap`, `standing-down` — a release is being fetched and every slot is closed until it has ended ([`observer.md`](observer.md#what-it-costs-and-the-order-of-priority)) — `connecting`, `connected`, `backing-off`), since when, published, dropped, queued, connects, refusals, errors, token renewals, how often it gave way to the uplink, and the last error — then the memory rule the slots live under with this board's figures and what the heap is now, the neighbour report's `nbr:` line (task p1.8-33: when the next cycle runs, how the last report went, how many neighbours are in the table and how many answered), the `advert` line (task p1.24-76: the position this node publishes in its own advert, the name it publishes it under and how much of that name an advert has room for, how many have gone and when the last and the next one are - or that no position is set), what the uplink's last call cost, a `handshake` line per slot (task p1.32-94: what that slot's last handshake cost the internal heap - free before, the least during, what it took and how long ago - or that none has been measured on this boot), the `turns` line (which handshaker may go next, how often a call of the uplink has had to wait for a slot's handshake and the longest such wait; a board with PSRAM says it takes no turns), where the TLS buffers are (PSRAM on a V4 or an M7) and three `stack` lines: the loop task's, which is the same line `status` and the boot print, and the least stack each slot's own task ever had (task p1.7-27, [`observer.md`](observer.md)). A board whose profile opens one slot takes `none` and nothing else in the slots beyond it: `error: mqtt2.preset: this board has memory for one broker only` — none of the three boards this repository builds is one since task p1.9-37. **A board that is allowed two and has heap for one runs one**: the second is `waiting-for-heap` with the figures the gate refused it on, `status` reads *1 of 2 slot(s) connected, 1 waiting for heap (not an error)*, and nothing of it is counted as an error |
@@ -191,6 +193,99 @@ console: the followed log is getting through again
 and no call. Nobody following, no call. Four posts are a quarter of what the
 rate limit allows at its tightest, and they take their turn **after** a claimed
 job's work, so a job never waits for a line of log.
+
+## The private key over USB
+
+An exit node is known by its **companion public key**: it is the key every
+associated repeater holds in its access list, and the key meshmaster.dk knows the
+node by ([`exit-nodes.md` §5](https://github.com/twinoak/meshmaster.dk/blob/master/docs/ops/exit-nodes.md)).
+A board that dies takes the private half of it with it, and every association has
+to be made again. So the key can be read off a board and typed into another, on
+the cable and nowhere else (task p1.31-90) - the same two commands MeshCore's own
+firmware has, with the same bytes in the same hex, so a key read off a MeshCore
+node can be set here and the other way round.
+
+| Command | What it does |
+|---|---|
+| `get prv.key` | print the private key: 128 uppercase hexadecimal characters, the 64 bytes MeshCore's `get prv.key` prints (`src/helpers/CommonCLI.cpp` at the pin). `prvkey` is the same command |
+| `set prv.key <hex>` | take a private key. The value echoes as asterisks while it is typed, like a secret's; the answer is `ok: identity <the first twelve characters of the new public key>, reboot to use it` |
+
+**It is used from the next restart.** Until the board is restarted the mesh, the
+observer's sign-in and the heartbeat all run on the key the board came up with,
+and `status` says so in a second line under its `identity` line:
+
+```console
+> set prv.key ****************************************************************************************************************************
+ok: identity 7F3A9C02E1B4, reboot to use it
+> status
+identity  2b9e...the key this board is still on...
+          a new identity is stored: 7F3A9C02E1B4, reboot to use it
+```
+
+**A key that is not taken is one `error:` line, and nothing is stored.** The line
+says which it was: not 128 characters, not hexadecimal, a key the curve refuses -
+*Error, bad key*, which is MeshCore's own answer to the same key - or no identity
+store to keep one in. A key that is taken is **written, read back and compared
+byte for byte**, because the identity store reports a file that merely opened as
+a file that was written; one that does not come back is put back, so a `set` that
+failed leaves the board the identity it was and says so.
+
+**It is not a setting.** There is no row of [*Keys*](#keys) for it: `get` with no
+key does not print it, the settings report does not carry it, MeshMaster cannot
+ask for it ([*Asked from MeshMaster*](#asked-from-meshmaster) answers `get prv.key`
+with its refusal line) and `erase confirm` does not forget it. It is in the reply
+on this port and in no log line, no `dump`, no heartbeat and nothing the server is
+sent.
+
+### Moving an exit node to a new board
+
+The key moves, so meshmaster.dk sees the exit node it already knows and no
+association has to be made again. **Switch the old board off first**: two boards
+on the air with one key answer for each other, and a repeater cannot tell them
+apart.
+
+1. On the **old** board: `get prv.key`, and copy the 128 characters.
+2. **Switch the old board off** and leave it off.
+3. On meshmaster.dk, on the exit node's page: *Generate a new token*. A token
+   cannot be read off a board - `get meshmaster.token` says `set` and never the
+   value - so the new board needs one of its own.
+4. On the **new** board, flashed with this firmware:
+
+   ```console
+   > set prv.key <the 128 characters>
+   ok: identity 7F3A9C02E1B4, reboot to use it
+   > set meshmaster.token mma_...
+   ok meshmaster.token
+   > set wifi.ssid ...        (a board on WiFi; an M7 on a cable needs neither)
+   > set wifi.pass ...
+   > reboot
+   ```
+
+5. `status` on the new board: its `identity` line is the old board's key, and
+   `server` says the heartbeat was answered.
+
+**What meshmaster.dk does.** A heartbeat carrying the key it already has on that
+exit node is the exit node it was: nothing is flagged, nothing is suspended and
+every association stands. A heartbeat carrying a **different** key stores the new
+one, flags the node (*the companion key changed*), **suspends admin routing
+through it** until an owner presses *This is the right companion*, and marks every
+grant the old key held as needing a re-grant - which that one press then runs
+([`exit-nodes.md` §5](https://github.com/twinoak/meshmaster.dk/blob/master/docs/ops/exit-nodes.md)).
+A new key that arrives on the **first heartbeat of a token issued less than an
+hour earlier** is confirmed by that token and nothing is suspended, which is why
+step 3 comes before step 4. So moving the key is the cheap way and forgetting to
+is the expensive one, and neither of them loses anything.
+
+### What it means for who holds the board
+
+Whoever has the board and a cable can read its private key. That is not new -
+the same person can already read every setting, pull the log, and lift the
+identity file straight off the flash with `esptool`, because this firmware runs
+without flash encryption - and it is the same on MeshCore's own firmware. It is
+worth saying plainly all the same: **the USB port is the key**, and a board at a
+window in a house you do not control is a board whose identity you do not control.
+Nothing of this reaches the network: the key is not a setting, not in the log, not
+in a heartbeat, and MeshMaster cannot ask for it.
 
 ## Keys
 

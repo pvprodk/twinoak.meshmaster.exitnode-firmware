@@ -7,6 +7,12 @@
 // `status` prints the public key, the radio, the firmware, the link, the time, the server's last
 // answer, the observer and the heap; `get mqtt.status` the observer's two broker slots. The rest
 // of what the port carries is the log (Log.h), which holds the same line.
+//
+// The one thing this port prints that no reply anywhere else ever holds is the **private key**
+// (task p1.31-90, src/console/PrivateKey.h): `get prv.key` prints it and `set prv.key <hex>` takes
+// one, here and nowhere else - the value of a `set` of it echoes as asterisks like a secret's, the
+// hex is in no log line and no ring, and the server asking for `get prv.key` through
+// src/console/Asked.h is refused in one line because it is not on that list.
 
 #pragma once
 
@@ -62,6 +68,12 @@ struct ConsoleHost {
   // they were flashed a minute ago or have lain there since - so this is the way back. Same shape
   // as `update apply`: it either does not return or prints one sentence; nullptr prints nothing.
   void (*updateBack)(Stream& out);
+  // `get prv.key` and `set prv.key <hex>` (task p1.31-90): the identity's private key, printed as
+  // MeshCore's own console prints it and taken as it takes one. `hex` is the 128 characters the
+  // parser bounded; everything else about it - the curve, the store, the read-back and the one
+  // line that is answered - is src/console/PrivateKey.h. nullptr prints nothing.
+  void (*getPrivateKey)(Stream& out);
+  void (*setPrivateKey)(const char* hex, Stream& out);
 };
 
 class Console {

@@ -379,6 +379,18 @@ Over the USB serial console — 115 200 baud, one command per line, a `>` prompt
 [`docs/console.md`](docs/console.md) for every command and key — not over a
 captive portal.
 
+**A board replacing another needs its key first.** An exit node is known by its
+companion key, which lives on the board: `get prv.key` on the old one prints it
+and `set prv.key <hex>` on the new one takes it, on the cable and nowhere else -
+the same two commands MeshCore's own firmware has, with the same bytes in the
+same hex. Move it and meshmaster.dk sees the exit node it already knows, with its
+associations; do not, and the new key has to be confirmed by hand and every
+association granted again. A token is not moved - it cannot be read off a board -
+so a new one is issued on the exit node's page.
+[`docs/console.md`](docs/console.md#moving-an-exit-node-to-a-new-board) is the
+walk, and says plainly what it means that whoever holds a board and a cable can
+read its key.
+
 **A board on a cable needs one thing typed: its token.** A ThinkNode M7 plugged
 into its Ethernet port takes an address by DHCP and uses the cable whenever it
 can, so `set wifi.ssid` and `set wifi.pass` are worth typing only as a fallback

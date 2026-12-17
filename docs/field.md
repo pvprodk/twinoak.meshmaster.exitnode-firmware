@@ -482,6 +482,15 @@ with a USB cable.
   reaches the settings again.
 - **What is in RAM is lost**: unposted results and observations, and the reboot
   log. Do it when the mesh is quiet.
+- **A board being replaced takes its key with it unless you move it.** The
+  identity is what the repeaters and meshmaster.dk know the exit node by, and it
+  lives on the board. `get prv.key` on the old one and `set prv.key` on the new
+  one moves it, with a new token issued first and the old board switched off
+  before the new one comes up - the walk is
+  [`console.md`](console.md#moving-an-exit-node-to-a-new-board). Skip it and the
+  new board is a key nobody has seen: admin routing through the exit node is
+  suspended until an owner confirms the new companion, and every association has
+  to be granted again.
 - **A V4 is not a V3.** Flash `heltec_v4` images to a V4 and `heltec_v3` to a
   V3; the pin maps and the transmit power differ. A V4 out of the box transmits
   at 10 dBm because its external power amplifier adds the rest — `radio.tx 22`
