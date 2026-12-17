@@ -1436,8 +1436,8 @@ Then **pull the cable**.
 - [ ] **⚠ What the PoE port draws, before and after (task p1.31-91).** This is
       the figure nobody has, and it needs a meter — an inline USB/PoE power
       meter, or a managed switch that reports per-port draw. Take a reading with
-      the firmware **before** 0.7.15 (the WiFi driver ran from boot whether the
-      cable carried or not) and one with this one, both with the cable carrying
+      the firmware **before** this change (the WiFi driver ran from boot whether
+      the cable carried or not) and one with it, both with the cable carrying
       and the board idle for a few minutes, and say what the two were. The
       board's temperature by hand at the same two moments is worth having too.
       The saving is the WiFi radio and its task; the expectation is tens of
