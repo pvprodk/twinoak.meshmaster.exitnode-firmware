@@ -71,3 +71,40 @@ built, no byte of static RAM added.
 - [ ] **[none] No line in `CHANGELOG.md`,** where the task asked for one: that file is the
   library consumer's and nothing of `lib/agent-core` moved. The release note is there.
 - [ ] **[none] The report says 0.7.15 once** where the release it will be in is 0.7.14.
+
+## Review of 88, 89, 90 and 91 (17 December, from the reports; the code was not read)
+
+All four merged (#112, #115 and #117 with the fix #118; 89 between them), every acceptance
+box ticked. 88, 89 and 90 are in v0.7.15. **91 merged after that release was cut** and is
+in the next one. None of it has met a board: each report's *Not verified here* is a bench
+walk.
+
+- [ ] **[next] The M7 does not build on Windows since pull request #114** (91's report).
+  `platformio.ini` ~L545, `-include ${PROJECT_DIR}/src/mesh/CrcCheckedLR1110.h`: the
+  backslashes of the path are eaten and the compiler finds no file. CI builds it on Linux,
+  so the release is whole, but every session on Thomas's machine has to build the M7 in
+  the container. I read that pull request before it was merged and did not see this.
+- [ ] **[Thomas, with the M7's owner] WiFi coming back after the cable is pulled** (91).
+  The driver is now taken down and brought up again, a sequence no test runs. If the M7
+  ever fails to join WiFi after losing its cable, this is the first suspect. With it:
+  what the PoE port draws before and after, which is the whole point of the task.
+- [ ] **[Thomas, with a V3] The heap under an ask and under a follow** (88 and 89): the
+  lowest free heap across `get`, `status`, `dump`, and across ten minutes of a follow at
+  `log.level debug` with `log.frames on`. Under 16 384, the figure to lower is
+  `kOutputCap`.
+- [ ] **[Thomas, with two boards] A key moved** (90), and the one check no session can
+  make: a key read off a node on MeshCore's own firmware set here, and the other way.
+- [ ] **[next] The fixtures' sync** (88): `tools/sync-fixtures.ps1 -Commit master`, which
+  also brings task 86's two flood payload fixtures across.
+- [ ] **[Thomas] A 401 on a log post does not halt the board at once** (89): the next
+  heartbeat does, 15 seconds later at most. Say if that is not good enough.
+- [x] **A board sends at most 4 096 bytes of an answer** where the contract allows 8 192
+  (88). A longer `dump` comes as its newest whole lines with `cut`. Recorded.
+- [x] **A V3's log ring is 4 096 bytes of static RAM; a V4 and an M7 take 64 kB from
+  PSRAM** (89). Recorded. So a V3 at `log.frames on` loses lines sooner.
+- [x] **`get prv.key` prints `prv.key <HEX>`** where MeshCore prints `> <HEX>`; the 128
+  characters are the same (90). It cannot be asked for from MeshMaster, which is right.
+  Recorded.
+- [x] **No line in `CHANGELOG.md` from 90 and 91**: nothing of `lib/agent-core` moved. As
+  ruled for 95. Recorded.
+- [x] **The follow is heard only from a heartbeat that said `log`** (89). Recorded.
