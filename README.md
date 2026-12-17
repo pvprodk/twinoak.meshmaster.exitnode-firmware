@@ -397,7 +397,14 @@ can, so `set wifi.ssid` and `set wifi.pass` are worth typing only as a fallback
 for when the cable cannot carry — and there is no key for the cable at all: no
 address, no name server, no preference. `status`' `cable` and `link` lines say
 what the port has and which link carries
-([`docs/console.md`](docs/console.md)). The token comes from the exit node's registration page on
+([`docs/console.md`](docs/console.md)). **Its WiFi driver is off, not merely
+disconnected**, whenever the cable carries and on a board with no `wifi.ssid` at
+all: the station is taken out of `WIFI_STA`, so the radio is down and its buffers
+and task are freed, and the `wifi` line of `status` says which of the two reasons
+it is (`off, the cable carries; …` or `off, wifi.ssid is unset and the driver is
+stopped`). The `wifi` command borrows the driver for a scan and gives it back.
+Bluetooth is started by nothing on any board, so there is nothing to turn off
+there. The token comes from the exit node's registration page on
 meshmaster.dk (`/exit-nodes/new`) and is kept in NVS; the server is
 `https://meshmaster.dk` unless `meshmaster.url` says otherwise (a staging
 installation, a test stack behind a certificate the board can verify). A board

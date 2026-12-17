@@ -47,11 +47,61 @@ void WifiLink::begin(SettingsStore& settings) {
   settings_ = &settings;
   WiFi.persistent(false);       // the settings store is the one copy of the credentials on flash
   WiFi.setAutoReconnect(false);  // the backoff below is the reconnect policy, and it is visible
-  nameThisBoard();               // before WiFi.mode(WIFI_STA), which is the only call that takes it
-  WiFi.mode(WIFI_STA);
+  nameThisBoard();               // before WiFi.mode(WIFI_STA), which is the call that takes it
+  // Modem sleep off, once and for every start there will ever be. While the driver is down this
+  // call only writes the core's own `_sleepEnabled` static (WiFiGeneric.cpp L1377 at the pinned
+  // core, which skips `esp_wifi_set_ps` when the mode is not STA) - and the core applies that
+  // static with `esp_wifi_set_ps` on **every** ARDUINO_EVENT_WIFI_STA_START (L1046). So a station
+  // started again after a `stopDriver()` comes up with sleep off too, and this line stays here.
   WiFi.setSleep(false);
+  // The driver itself (task p1.31-91). On a board with one network port `wanted_` is true for
+  // ever and the station comes up here exactly as it always did. On a board with a cable
+  // src/main.cpp has called `stop()` before this, so `wanted_` is false and **nothing is
+  // started**: the choice starts it with `start()` when the cable cannot carry.
+  if (wanted_) {
+    WiFi.mode(WIFI_STA);
+    driverOn_ = true;
+  }
   LOG_I("wifi: mac %s, name %s", macText_, hostname_);
   reconfigure();
+}
+
+// **Off means stopped, not merely disconnected** (task p1.31-91). Until that task a ThinkNode M7
+// on PoE whose cable carried ran its WiFi driver from boot with sleep off, joined to nothing: a
+// station in STA mode keeps its receiver on, and its netif, its buffers and its task are
+// allocated whether anything joins or not.
+//
+// `WiFi.mode(WIFI_OFF)` is the call the pinned Arduino core (2.0.17,
+// packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiGeneric.cpp) gives for that.
+// `WiFiGenericClass::mode()` (L1249) takes the `espWiFiStop()` branch when it is asked for no
+// mode where there was one (L1259), and `espWiFiStop()` (L728) is `esp_wifi_stop()` and then
+// `wifiLowLevelDeinit()`'s `esp_wifi_deinit()` (L705): the driver's static and dynamic TX/RX
+// buffers freed, its task deleted, the radio off.
+//
+// **What it leaves allocated**, which is why a stop is not a boot and a start after one is not a
+// first start: the two netifs `wifiLowLevelInit()` made - `esp_netif_create_default_wifi_sta()`
+// and `..._ap()` (L665-670) - are cached in the core's own `esp_netifs[]` and are destroyed by
+// nothing, and `tcpipInit()`'s lwIP thread, its `arduino_events` task (4 kB of stack) and its
+// 32-entry queue (L554-583) are made once and stay. A board whose cable carries from boot makes
+// **none** of them, which is the whole of what this task saves there; a board that fell back to
+// WiFi once and came home again keeps them for the rest of its boot.
+void WifiLink::startDriver() {
+  if (driverOn_) return;
+  // The name before the mode, for the reason `nameThisBoard()` gives at length: `setHostname()`
+  // only fills a static buffer and `mode()` is the one call that pushes it onto the station's
+  // netif. After a `WIFI_OFF` the next `WIFI_STA` is a real change of mode, so the push happens
+  // again - and it happens with this board's name rather than the core's own.
+  WiFi.setHostname(hostname_);
+  WiFi.mode(WIFI_STA);
+  driverOn_ = true;
+  LOG_I("wifi: the driver was started");
+}
+
+void WifiLink::stopDriver() {
+  if (!driverOn_) return;
+  WiFi.mode(WIFI_OFF);
+  driverOn_ = false;
+  LOG_I("wifi: the driver was stopped");
 }
 
 // The name the DHCP request carries (task p1.22-74), and why it is set here and not anywhere else.
@@ -63,10 +113,15 @@ void WifiLink::begin(SettingsStore& settings) {
 // netif - and so onto the DHCP request lwIP makes from it - is `WiFiGenericClass::mode()`, which
 // does `set_esp_interface_hostname(ESP_IF_WIFI_STA, get_esp_netif_hostname())` at L1265 right
 // after it has created the netifs and started the driver. `mode()` returns at its first line when
-// the mode it is asked for is the mode already in force (L1249), so the push happens **once**, at
-// the first `WiFi.mode(WIFI_STA)`: a name set after that one call is a name the network never
-// hears. Hence the order above, and hence the rail in test/test_hostname that reads this file and
-// fails if the two calls ever swap.
+// the mode it is asked for is the mode already in force (L1249), so the push happens at a
+// **change** of mode and nowhere else: a name set after a `WiFi.mode(WIFI_STA)` that was already
+// in force is a name the network never hears. Hence the order above, and hence the rail in
+// test/test_hostname that reads this file and fails if the two calls ever swap.
+//
+// Since task p1.31-91 a board with a cable stops its driver with `WiFi.mode(WIFI_OFF)` and starts
+// it again, so there can be more than one such change in a boot - and `startDriver()` hands the
+// name over again before each one, because `WIFI_OFF` -> `WIFI_STA` is exactly the change that
+// pushes it.
 //
 // The six bytes come from `esp_read_mac(ESP_MAC_WIFI_STA)`, which reads the eFuse and needs no
 // WiFi driver - `WiFi.macAddress()` goes through `esp_wifi_get_mac()`, which has nothing to answer
@@ -118,13 +173,20 @@ void WifiLink::reconfigure() {
 void WifiLink::start() {
   if (wanted_) return;
   wanted_ = true;
+  startDriver();  // the driver first: reconfigure() below joins, and a join needs a station
   reconfigure();  // re-reads wifi.ssid and wifi.pass, so a key set while it was down is in force
 }
 
 void WifiLink::stop() {
   wanted_ = false;
-  if (state_ == State::Off || state_ == State::Stopped) return;
-  WiFi.disconnect(false, false);  // the station stays in STA mode, so `wifi` can still scan
+  if (state_ == State::Off || state_ == State::Stopped) {
+    // Nothing was joined - a board with no `wifi.ssid`, or one already stopped - but the driver
+    // may still be running, and this is the call that turns it off.
+    stopDriver();
+    return;
+  }
+  WiFi.disconnect(false, false);
+  stopDriver();  // and out of STA mode altogether: off means stopped (task p1.31-91)
   state_ = State::Stopped;
   backoffMs_ = 0;
   attempts_ = 0;
@@ -208,11 +270,14 @@ void WifiLink::describe(char* out, size_t cap) const {
   int n = 0;
   switch (state_) {
     case State::Off:
-      n = std::snprintf(out, cap, "off, wifi.ssid is unset");
+      // A board with one network port runs its driver from boot whether a network is set or not,
+      // and this line is word for word what it was there. A board with a cable never started it,
+      // and says so (task p1.31-91).
+      n = std::snprintf(out, cap, "off, wifi.ssid is unset%s", driverOn_ ? "" : " and the driver is stopped");
       break;
     case State::Stopped:
-      n = std::snprintf(out, cap, "stopped, %s is the fallback and the cable carries (%u connects, %u drops)", ssid_,
-                        static_cast<unsigned>(connects_), static_cast<unsigned>(drops_));
+      n = std::snprintf(out, cap, "off, the cable carries; %s is the fallback and the driver is stopped (%u connects, %u drops)",
+                        ssid_, static_cast<unsigned>(connects_), static_cast<unsigned>(drops_));
       break;
     case State::Connecting:
       n = std::snprintf(out, cap, "connecting to %s, attempt %u", ssid_, static_cast<unsigned>(attempts_));
@@ -240,6 +305,12 @@ void WifiLink::describe(char* out, size_t cap) const {
 
 
 void WifiLink::scan(Stream& out) {
+  // A board whose cable carries has no WiFi driver running at all (task p1.31-91) and a scan
+  // needs one, so the command **borrows** it: started here, given back below. The state machine
+  // above is not touched and nothing is joined, so the board is in the state it was in when the
+  // command returns - and a board whose driver was already running is scanned exactly as before.
+  const bool borrowed = !driverOn_;
+  if (borrowed) startDriver();
   out.println("scanning...");
   const int n = WiFi.scanNetworks(false, false);
   if (n < 0) {
@@ -252,8 +323,14 @@ void WifiLink::scan(Stream& out) {
     out.printf("%d network%s\r\n", n, n == 1 ? "" : "s");
   }
   WiFi.scanDelete();
-  char line[160];
+  if (borrowed) stopDriver();
+  // 200, not the 160 this was: the longest line describe() can write is the `Stopped` one, which
+  // is a 32-character SSID, the two counts and the `, mac ..., name ...` suffix every state carries.
+  char line[200];
   describe(line, sizeof line);
+  // The one line that says the driver was borrowed, before the state line - which is the state
+  // after it was given back, and so says `the driver is stopped` again.
+  if (borrowed) out.println("the driver was off, so it was started for this scan and stopped again");
   out.printf("wifi: %s\r\n", line);
 }
 
