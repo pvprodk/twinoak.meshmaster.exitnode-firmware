@@ -54,12 +54,16 @@
 namespace mm {
 
 // What the board measures for the status message's `stats` (task p1.8-33): the radio's noise
-// floor, the dispatcher's air-time counters and the battery, read by main.cpp from the objects
-// that have them. Each one with the dialect's own "unknown" sentinel (Dialect.h, StatusFields).
+// floor and receive-error count, the dispatcher's air-time counters and the battery, read by
+// main.cpp from the objects that have them. Each one with the dialect's own "unknown" sentinel (Dialect.h, StatusFields).
 struct BoardStats {
   int noiseFloor = -999;
   int txAirSecs = -1;
   int rxAirSecs = -1;
+  // The radio's own count of frames it received and threw away - CRC and header errors among
+  // them (RadioLibWrapper::getPacketsRecvErrors, src/helpers/radiolib/RadioLibWrappers.h:73 at
+  // a2921870) - since boot. The observer firmware's `recv_errors`; -1 leaves it out.
+  int recvErrors = -1;
   int batteryMv = -1;
 };
 
