@@ -51,6 +51,79 @@ keeps UTC from the server or SNTP, and what it publishes is stamped in UTC) and
 nothing). `set wifi.pwd …` is that guide's name for `set wifi.pass …` and is
 the same key: redacted on echo, `set` or `unset` in `get`.
 
+## Asked from MeshMaster
+
+Since task p1.31-88 the exit node's page on meshmaster.dk can ask the board
+**what its console would print for one of these lines**, and show the answer.
+It is not a console: there is no free text, nothing of the ask is parsed, and
+nothing that sets, erases, fetches or switches can be asked for.
+
+The board offers the list, so the page can only ever ask for a line this build
+answers. It is the twelve lines of `src/console/Asked.cpp` and no others:
+
+```
+status  mesh  server  jobs  sessions  errors  reboots  dump  update  get  get mqtt.status  reboot
+```
+
+Every one of them only prints — `reboot` apart, below — and every one prints
+exactly what this port prints for it, byte for byte: the provider calls the
+same report functions this prompt calls, into a buffer instead of the cable
+(`src/console/Asked.h`). `get` prints a secret as `set` or `unset` there as it
+does here, because it is the same function printing it.
+
+**What is refused.** A line that is not one of the twelve is answered with one
+line beginning `error:`, as a refusal here is, and nothing is run:
+
+```
+error: get log.level is not a line this board answers for the server
+```
+
+`set …`, `erase confirm`, `update slot`, `update fetch …`, `update apply`,
+`update back`, `wifi`, `discover.scopes`, `help`, `get <a key>`, an empty line
+and a line of the list with anything after it (`status now`) are all of that
+kind. `wifi` is out because its scan blocks the board for seconds;
+`discover.scopes` because it spends the airtime budget; `help` because the
+page has the list already; a `get` of one key because `get` gives the page all
+of them; and everything that writes because this is a list of lines that
+print.
+
+**When it runs.** The ask arrives in the reply to a heartbeat and is run from
+the loop afterwards, never inside the heartbeat and never while a job is on the
+air — a report read during a job is a report of counters moving under it, so
+the ask waits for the job to end. One ask at a time: a second one that arrives
+while the first is in hand is left to the server, which asks again. The same
+ask is never run twice; the result is kept and posted at every heartbeat's turn
+until the server takes it, says it does not know the ask (404), or says it will
+not store it (400).
+
+**What goes out** is the output and the time it ran, and whether the board had
+more than it sent. The bound is 4 096 bytes of output — the contract allows
+8 192 and lets a board send less, and 4 096 is what a Heltec V3 with both
+broker slots up can hold beside the one buffer a call of the uplink works in.
+`status`, `get` and every other report fit whole; `dump`'s four kilobytes of
+log does not, and `cut` says so. For `dump` what is sent is the **newest whole
+lines** that fit; for every other line it is the first of the report.
+
+**`reboot`** is answered before it is done: the one line `restarting` is posted,
+and the board restarts when that post was taken and not before — a 404 restarts
+nothing. `reboots` afterwards says *asked for from MeshMaster*, a reason of its
+own beside *asked for on the console*. It is refused in a line, and the board
+stays up, while an update meshmaster.dk asked for is in hand or a firmware is
+on trial.
+
+**What the log says.** Two lines at info per ask and never a byte of the
+output, so `dump` and the Pi agent's journal hold what was asked and what it
+came to and nothing a report printed:
+
+```
+console: status asked for by the server (ask 31)
+console: ask 31 (status) answered, 2604 byte(s)
+```
+
+A board that is never asked is a board that wrote no list: this firmware always
+writes one, and an exit node whose console is its cable's is one the server
+never asks.
+
 ## Keys
 
 | Key | Value | Fallback while unset | Set from MeshMaster |

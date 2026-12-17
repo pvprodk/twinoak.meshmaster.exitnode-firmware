@@ -50,6 +50,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <agent/TextOut.h>
+
 namespace mm {
 
 enum class ValueKind : uint8_t {
@@ -149,6 +151,19 @@ void normalizeValue(const KeyDef& key, char* value);
 // What `get <key>` prints: "<key> <value>", or for a secret "<key> set" / "<key> unset", or for
 // an unset non-secret "<key> unset (<fallback>)". `stored` is nullptr or "" when the key is unset.
 void describeValue(const KeyDef& key, const char* stored, char* out, size_t cap);
+
+// What `get` with no key prints: one `describeValue` line per key this board has, in the table's
+// order, with a key this board does not have left out (`keyOnThisBoard`) - so a secret is `set` or
+// `unset` here as it is anywhere else, and never a value.
+//
+// **One function, two callers** (task p1.31-88): the console's own `get`
+// (src/console/Console.cpp) and the `get` row of what this board answers for MeshMaster
+// (src/console/Asked.h). The bytes a person reads at the cable and the bytes the server is sent
+// are therefore the same bytes by construction, and the one test that holds no secret's value
+// reaching either holds it for both. `read` hands back what is stored for a key - NVS on a board,
+// a map in a test - and `ctx` is its own.
+void describeEverySetting(TextOut& out, void* ctx,
+                          size_t (*read)(void* ctx, const KeyDef& key, char* value, size_t cap));
 
 // What `set <key> <value>` answers on success: "ok <key>" - the value is never echoed back,
 // which is what makes the reply the same for a secret and for anything else.

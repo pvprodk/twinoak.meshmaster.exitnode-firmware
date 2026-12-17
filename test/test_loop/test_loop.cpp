@@ -1844,6 +1844,307 @@ TEST_F(LoopTest, AReportTooLongForTheBufferIsNotPostedAndTheProviderHearsSo) {
   EXPECT_TRUE(fake::LogCapture::the().holds("did not fit"));
 }
 
+// ---------------------------------------------------------------------------------------------
+// The console, task p1.31-88. The loop carries three things between an `IConsoleProvider` and the
+// server - the list of commands it writes, the ask of the reply it reads and the result it posts -
+// and decides none of them. What a command prints is src/console/Asked.cpp's and its own suite's;
+// the bytes of the member and of the result are test/test_envelopes'. These cases are the seam.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// The commands this fake says it answers: two, so that what a case measures is the seam and not
+// the length of a list.
+const char* const kTwoCommands[] = {"status", "mesh"};
+
+class FakeConsoleProvider : public mm::IConsoleProvider {
+ public:
+  bool describeConsole(mm::HeartbeatConsole& out) override {
+    asked++;
+    if (!hasConsole) return false;
+    out.commands = kTwoCommands;
+    out.commandCount = commandCount;
+    return true;
+  }
+
+  void onConsoleAsk(const mm::ConsoleAsk& ask) override {
+    asks.emplace_back(ask.id, std::string(ask.command));
+    if (!answers) return;
+    // The server carries the ask in every reply until it has a result, so this is handed the same
+    // one again and again - and a real provider does what this does with it: the same id is never
+    // run a second time, and the result already written is what goes out.
+    if (ranId == ask.id) return;
+    ranId = ask.id;
+    resultId = ask.id;
+    resultWaits = true;
+  }
+
+  bool resultToPost(long long& id, const char*& body, size_t& len) override {
+    offered++;
+    if (!resultWaits) return false;
+    id = resultId;
+    body = body_.c_str();
+    len = body_.size();
+    return true;
+  }
+
+  void onConsoleResultPosted(long long id, bool taken, bool notFound, bool refused) override {
+    resultsPosted.push_back({id, taken, notFound, refused});
+    // The provider decides what an answer means, and a real one decides this: taken, unknown or
+    // refused, the result is gone - only a call that did not go through is posted again.
+    if (taken || notFound || refused) resultWaits = false;
+  }
+
+  struct Posted {
+    long long id;
+    bool taken;
+    bool notFound;
+    bool refused;
+  };
+
+  bool hasConsole = true;
+  int commandCount = 2;
+  bool answers = true;
+  long long ranId = 0;
+  long long resultId = 0;
+  bool resultWaits = false;
+  std::string body_ = "{\"at\":\"2026-09-23T14:00:01Z\",\"output\":\"ok\",\"cut\":false}";
+
+  int asked = 0;
+  int offered = 0;
+  std::vector<std::pair<long long, std::string>> asks;
+  std::vector<Posted> resultsPosted;
+};
+
+}  // namespace
+
+// Every consumer that gives no console provider: no member, nothing read, nothing posted - and the
+// body does not move by a byte. The server's own rule is what makes that safe (it never asks a
+// board that writes no list), and this is the half of it this end owes.
+TEST_F(LoopTest, AHeartbeatWithNoConsoleProviderIsTheHeartbeatItAlwaysWas) {
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string hb = server.heartbeats()[0];
+  EXPECT_EQ(hb.find("console"), std::string::npos) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+
+  // And a reply that carries an ask - which this server would never send such a board - is read by
+  // nobody and breaks nothing: the rest of the reply is taken as it always was.
+  server.answerConsole(31, "status", true);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_TRUE(server.consoleResults().empty());
+  EXPECT_EQ(loop.counters().httpFailures, 0u);
+}
+
+// The list goes out, the ask comes back to the provider as it came, and the result of it is posted.
+TEST_F(LoopTest, TheListGoesIntoTheHeartbeatAndTheAskComesBackToTheProvider) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(provider.asked, 1) << "asked once per heartbeat, and only at a heartbeat";
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << server.heartbeats()[0];
+
+  // The ask arrived as it came, and the loop decided nothing about it.
+  ASSERT_EQ(provider.asks.size(), 1u);
+  EXPECT_EQ(provider.asks[0].first, 31);
+  EXPECT_EQ(provider.asks[0].second, "status");
+
+  // And its result went to the server, under the ask's own id, as the bytes the provider wrote.
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_EQ(server.consoleResults()[0].first, 31);
+  EXPECT_EQ(server.consoleResults()[0].second, provider.body_);
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_TRUE(provider.resultsPosted[0].taken);
+}
+
+// A member with no ask in it is what most heartbeats get back: nothing is handed over and nothing
+// is posted, and the reply is taken as it always was.
+TEST_F(LoopTest, AConsoleMemberWithNoAskHandsOverNothing) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(0, "");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  EXPECT_TRUE(provider.asks.empty());
+  for (int i = 0; i < 10 && untilACall(); i++) {
+  }
+  EXPECT_TRUE(server.consoleResults().empty());
+  EXPECT_EQ(loop.counters().httpFailures, 0u);
+}
+
+// A provider that answers false is a board with no console after all: the member is left out
+// exactly as it is for a consumer that never had one, and nothing else of the body moves with it.
+TEST_F(LoopTest, AConsoleProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string with = server.heartbeats()[0];
+  EXPECT_NE(with.find("\"console\""), std::string::npos) << with;
+
+  provider.hasConsole = false;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  const std::string without = server.heartbeats()[1];
+  EXPECT_EQ(without.find("console"), std::string::npos) << without;
+
+  std::vector<std::string> members = fake::keysOf(with);
+  ASSERT_FALSE(members.empty());
+  EXPECT_EQ(members.back(), "console") << "the console is the record's last member";
+  members.pop_back();
+  EXPECT_EQ(members, fake::keysOf(without));
+}
+
+// A provider that answers with no commands writes the member all the same: an empty list is a
+// board saying *I have a console and it answers nothing*, which the server reads as it reads a
+// board with no member at all - it asks for nothing.
+TEST_F(LoopTest, AProviderWithNoCommandsStillWritesTheMember) {
+  FakeConsoleProvider provider;
+  provider.commandCount = 0;
+  loop.setConsoleProvider(&provider);
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[]}"), std::string::npos)
+      << server.heartbeats()[0];
+}
+
+// The result is posted until it is taken: a call that did not go through is a call to make again,
+// and the command is not run a second time for it (the provider kept the bytes).
+TEST_F(LoopTest, TheResultOfAnAskIsPostedUntilItIsTaken) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::Unreachable, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 2u);
+  EXPECT_EQ(server.consoleResults()[0].first, 31);
+  EXPECT_EQ(server.consoleResults()[1].second, provider.body_) << "the same bytes, not a second run";
+  ASSERT_EQ(provider.resultsPosted.size(), 2u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[1].taken);
+  EXPECT_TRUE(fake::LogCapture::the().holds("posted again at the next heartbeat"));
+}
+
+// The one 404 stops it, and it is not a failure: an ask the server no longer knows is something it
+// has told the board definitely.
+TEST_F(LoopTest, AConsoleResultAnsweredWithTheOneFourOhFourIsNotPostedAgain) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::NotFound, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[0].notFound);
+  EXPECT_FALSE(provider.resultsPosted[0].refused);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the one 404 is an answer, not a failure to count";
+  EXPECT_EQ(loop.retrySeconds(), 0u) << "and it earns no backoff";
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_GT(provider.asks.size(), 1u) << "and the server did keep carrying the ask";
+}
+
+// And the 400 the same way: the same bytes again would earn the same answer, so the provider hears
+// it and stops.
+TEST_F(LoopTest, AConsoleResultTheServerWillNotStoreIsNotPostedAgain) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::BadRequest, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_FALSE(provider.resultsPosted[0].notFound);
+  EXPECT_TRUE(provider.resultsPosted[0].refused);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "a 400 is an answer, not a failure to count";
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_GT(provider.asks.size(), 1u) << "and the server did keep carrying the ask";
+  EXPECT_TRUE(fake::LogCapture::the().holds("would not store the result"));
+}
+
+// A `console` member a newer server sends in a shape this end cannot read is dropped and the rest
+// of the reply is still taken: a member the server is free not to send must never be a heartbeat
+// that failed.
+TEST_F(LoopTest, AConsoleMemberThatCouldNotBeReadIsDroppedAndTheReplyIsStillTaken) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsoleRaw(R"({"ask":{"id":31}})");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  EXPECT_TRUE(provider.asks.empty()) << "nothing was handed over";
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the heartbeat was answered";
+  EXPECT_TRUE(fake::LogCapture::the().holds("a `console` this agent could not read"));
+  EXPECT_TRUE(server.consoleResults().empty());
+}
+
+// What a command printed goes to the one place it is meant for. A marked line goes through a
+// result, and then the log, every heartbeat and every job result are read for it.
+TEST_F(LoopTest, WhatACommandPrintedIsInNoLogLineAndNoOtherBody) {
+  static const char* const kMarked = "console-mark-7f2a";
+  FakeConsoleProvider provider;
+  provider.body_ = std::string("{\"at\":\"2026-09-23T14:00:01Z\",\"output\":\"") + kMarked + "\",\"cut\":false}";
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status", true);
+  server.queue(trace(14991));
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_NE(server.consoleResults()[0].second.find(kMarked), std::string::npos);
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(fake::LogCapture::the().text().find(kMarked), std::string::npos)
+      << "what a command printed reached the log";
+  for (const std::string& hb : server.heartbeats()) {
+    EXPECT_EQ(hb.find(kMarked), std::string::npos) << "what a command printed went out in a heartbeat";
+  }
+  for (const fake::PostedResult& posted : server.results()) {
+    EXPECT_EQ(posted.body.find(kMarked), std::string::npos) << "what a command printed reached a job result";
+  }
+}
+
 // Deliverable 7: no claim while the provider holds the jobs, and the claim the server asked for is
 // made once it lets go. The observation batch still goes out meanwhile.
 TEST_F(LoopTest, NoClaimIsMadeWhileTheProviderHoldsTheJobsAndTheOneAskedForFollowsAfter) {

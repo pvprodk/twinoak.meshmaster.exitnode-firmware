@@ -20,6 +20,13 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   Reviewed on 17 December: `tasks/sync/FOLLOWUPS.md`. What else went into 0.7.13 was
   nothing: its tasks added no global (phase 1.32, task 92).
 
+- [ ] **[next] The console's six fixtures wait** in `tests/fixtures/contracts-ahead/`:
+  meshmaster.dk's pile 4.63 had not run when 88 did, so they were written here from the
+  task's own line. At the next sync compare each with the copied file **byte for byte** -
+  `AgentHeartbeatConsole.json` and `HeartbeatReplyConsole.json` first, which are this end's
+  reading of the contract and not a line of it - then point the tests at
+  `tests/fixtures/contracts/` and delete the waiting ones.
+
 ## Review of 95 (17 December, from the report; the code was not read)
 
 Merged as #110 after 63 minutes, run alone (`-From 95`). 1 186 cases green, three boards

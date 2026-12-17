@@ -648,6 +648,21 @@ void describeValue(const KeyDef& key, const char* stored, char* out, size_t cap)
   std::snprintf(out, cap, "%s %s", key.name, stored);
 }
 
+void describeEverySetting(TextOut& out, void* ctx,
+                          size_t (*read)(void* ctx, const KeyDef& key, char* value, size_t cap)) {
+  char stored[kMaxValueLen + 1];
+  char line[kMaxValueLen + 48];
+  for (const KeyDef& k : kKeys) {
+    // A key this board does not have is not listed (task p1.28-81): on a board with no panel there
+    // is no `display.timeout` here, in `help`, or in the report to meshmaster.dk.
+    if (!keyOnThisBoard(k)) continue;
+    stored[0] = '\0';
+    if (read != nullptr) read(ctx, k, stored, sizeof stored);
+    describeValue(k, stored, line, sizeof line);
+    out.printf("%s\r\n", line);
+  }
+}
+
 void replyForSet(const KeyDef& key, char* out, size_t cap) { std::snprintf(out, cap, "ok %s", key.name); }
 
 float numericValue(const char* value) {

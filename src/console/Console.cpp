@@ -5,6 +5,7 @@
 
 #include <agent/Log.h>
 
+#include "StreamOut.h"
 #include "observer/Presets.h"
 #include "version.h"
 
@@ -121,14 +122,19 @@ void Console::presets() {
 }
 
 void Console::getAll() {
-  char stored[kMaxValueLen + 1];
-  char out[kMaxValueLen + 48];
-  for (const KeyDef& k : kKeys) {
-    if (!keyOnThisBoard(k)) continue;  // task p1.28-81, as in `help` above
-    settings_->get(k, stored, sizeof stored);
-    describeValue(k, stored, out, sizeof out);
-    io_->printf("%s\r\n", out);
-  }
+  // One function for both callers since task p1.31-88 (`mm::describeEverySetting`): what a person
+  // reads here and what MeshMaster is sent when it asks for `get` are the same bytes, written in
+  // one place.
+  StreamOut out(*io_);
+  printEverySetting(out);
+}
+
+void Console::printEverySetting(TextOut& out) {
+  describeEverySetting(
+      out, settings_,
+      [](void* ctx, const KeyDef& key, char* value, size_t cap) {
+        return static_cast<SettingsStore*>(ctx)->get(key, value, cap);
+      });
 }
 
 void Console::runLine() {

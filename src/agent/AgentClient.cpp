@@ -878,6 +878,38 @@ bool AgentClient::postSettingsResult(long long askId, const char* requestBody, s
   return true;
 }
 
+// POST /agent/v1/console/{id}/result (task p1.31-88, meshmaster.dk's docs/dev/exit-node-console.md):
+// what this board's console printed for the one line the server asked for, as
+// `mm::writeConsoleResult` wrote it from src/console/Asked.h. The exit node's own route for an
+// update's reason - what this board's console prints has no repeater in it - and two answers stop
+// the posting without being failures: the 404 of an ask that has ended, and the 400 of a field over
+// its bound, which the same bytes would earn again. **No byte of the output is logged here**: the
+// length is, and the body of a refusal is not printed at debug as the other routes print theirs,
+// because the server's answer to this route is the only one whose request held console output.
+bool AgentClient::postConsoleResult(long long askId, const char* requestBody, size_t len, bool& notFound,
+                                    bool& refused) {
+  notFound = false;
+  refused = false;
+  char endpoint[64];
+  std::snprintf(endpoint, sizeof endpoint, "/agent/v1/console/%lld/result", askId);
+  size_t bodyLen = 0;
+  Call c;
+  if (!call("POST", endpoint, requestBody, len, g_jobReply, sizeof g_jobReply, bodyLen, c)) {
+    LOG_W("server: the result of the console ask %lld: no reply: %s", askId, c.error);
+    return false;
+  }
+  if (!c.ok) {
+    notFound = c.httpStatus == 404;
+    refused = c.httpStatus == 400;
+    LOG_W("server: the result of the console ask %lld: http %d%s", askId, c.httpStatus,
+          notFound ? " - the server does not know this ask"
+                   : (refused ? " - the server will not store it, and it names the field" : ""));
+    return false;
+  }
+  LOG_I("server: the result of the console ask %lld was taken (%u byte(s))", askId, static_cast<unsigned>(len));
+  return true;
+}
+
 void AgentClient::describe(char* out, size_t cap) const {
   if (!configured()) {
     std::snprintf(out, cap, "not configured (%s%s%s)", url_[0] == '\0' ? "meshmaster.url unset" : "",

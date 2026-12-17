@@ -5,8 +5,10 @@
 //                  AgentBudget? Budget, bool CompanionConnected, int QueueDepth,
 //                  IReadOnlyDictionary<string, long>? Errors, string? Board, int? NextCheckInS,
 //                  int? MaxTransactionsThisWake, AgentObserver? Observer, AgentFlood? Flood,
-//                  HeartbeatUpdate? Update, HeartbeatSettings? Settings)
+//                  HeartbeatUpdate? Update, HeartbeatSettings? Settings, HeartbeatConsole? Console)
 //   HeartbeatSettings(string Revision, long? Id)
+//   HeartbeatConsole(IReadOnlyList<string> Commands)
+//   ConsoleResult(DateTime At, string Output, bool Cut)
 //   SettingsReport(string Revision, IReadOnlyList<SettingDescription> Keys)
 //   SettingDescription(string Key, string Kind, string? Value, bool? Set, string? Fallback,
 //                      string? Help, double? Min, double? Max, int? MinLength, int? MaxLength,
@@ -160,6 +162,26 @@ struct HeartbeatSettings {
   long long id = 0;
 };
 
+// What this board will answer when the server asks it what its console would print (HeartbeatConsole;
+// task p1.31-88 and meshmaster.dk's task p4.63-291). Like the observer, the flood scope, the update
+// and the settings above, **this library does not know what a console is** - not a command, not a
+// report, not a line of output - and it is not going to: a consumer that can be asked gives the
+// loop a provider (AgentLoop.h, `IConsoleProvider`) and the loop writes whatever it says.
+//
+// **Writing the member at all is what says the board can be asked**, and its absence says *this
+// board's console is its cable's*: such an exit node is never asked. The server keeps the newest
+// member and forgets it the moment a heartbeat comes without one.
+//
+// `commands` is the consumer's own list, as its console spells each line and in the order to offer
+// them. At most `kMaxConsoleCommands` rows of at most `kMaxConsoleCommandLen` characters, and a
+// member over a bound has the whole member refused by name (`console.commands`) while the rest of
+// the heartbeat is still taken; nothing is bounded here. The array and its strings are borrowed
+// until the heartbeat has been posted, as `HeartbeatIdentity`'s strings are.
+struct HeartbeatConsole {
+  const char* const* commands = nullptr;  // nullptr or a count of 0 writes an empty array
+  int commandCount = 0;
+};
+
 struct Heartbeat {
   const char* agentVersion = "";
   const char* transport = "onboard";
@@ -228,6 +250,13 @@ struct Heartbeat {
   // `ISettingsProvider` - and then the heartbeat is byte for byte what it was. The object and its
   // `revision` must outlive the call that posts the heartbeat; nothing here is copied.
   const HeartbeatSettings* settings = nullptr;
+
+  // The console, **last**, after the settings as the record has it (task p1.31-88): nullptr for a
+  // consumer whose console is its cable's - which is every one that gives the loop no
+  // `IConsoleProvider` - and then the heartbeat is byte for byte what it was. The object, the
+  // array and every string in it must outlive the call that posts the heartbeat; nothing here is
+  // copied.
+  const HeartbeatConsole* console = nullptr;
 };
 
 struct ObservationFields {
@@ -380,6 +409,27 @@ struct SettingsResult {
   const char* reason = nullptr;    // nullptr: the member is left out
 };
 
+// What a board's console printed for the one line the server asked for: the body of
+// POST /agent/v1/console/{id}/result (ConsoleResult; task p1.31-88 and meshmaster.dk's task
+// p4.63-291). Every member is written, as the record's three non-nullable members are.
+//
+// `output` is **what the port would have printed for that line, byte for byte** - no editing, no
+// redaction of its own, and nothing about who asked - and `outputLen` bounds it, because console
+// output is lines and not a C string a caller should have to terminate. It goes through the one
+// escaping rule this firmware has (agent/JsonWriter.h), as a repeater's name does, so a control
+// character in a report cannot break the body.
+//
+// `cut` is `true` when the board had more than it sent: the output is then the first of it,
+// except for `dump`, where it is the newest whole lines. **Which of the two it is, and how much a
+// board sends at all, is the consumer's** - the contract's ceiling is `kMaxConsoleOutputLen` and a
+// board may send less.
+struct ConsoleResult {
+  uint32_t at = 0;              // UNIX seconds; written as "YYYY-MM-DDTHH:MM:SSZ"
+  const char* output = nullptr; // nullptr with a length of 0 writes an empty string
+  size_t outputLen = 0;
+  bool cut = false;
+};
+
 // Write the JSON body of POST /agent/v1/heartbeat into `out` (cap bytes, NUL-terminated).
 // Returns the length written, or 0 when it did not fit.
 size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap);
@@ -404,6 +454,12 @@ size_t writeSettingsReport(const SettingsReport& report, char* out, size_t cap);
 // Write the JSON body of POST /agent/v1/settings/{id}/result into `out` (cap bytes,
 // NUL-terminated). Returns the length written, or 0 when it did not fit.
 size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap);
+
+// Write the JSON body of POST /agent/v1/console/{id}/result into `out` (cap bytes,
+// NUL-terminated). Returns the length written, or 0 when it did not fit - a caller whose output
+// is too long for its buffer sends less of it and says `cut`, which is what this firmware does
+// (src/console/Asked.h).
+size_t writeConsoleResult(const ConsoleResult& result, char* out, size_t cap);
 
 // The length of the longest prefix of `text` that is well-formed UTF-8 with no control
 // characters, at most `max` bytes. A name in an advert is whatever a stranger put there, and a

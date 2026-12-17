@@ -1,8 +1,10 @@
 # The fixtures that wait
 
-**One waits today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Seven wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
-p4.58-282 carries word for word. Everything else this side needs is in the
+p4.58-282 carries word for word; and the console's six of task p1.31-88, written
+from the contract text that repository's task p4.63-291 carries in the same
+words — that pile had not run when this one did. Everything else this side needs is in the
 copied tree ([`tests/fixtures/contracts/`](../contracts/README.md)), which is
 the contract. Ten have waited here and all ten came across the same bytes as the
 lines that had waited — the neighbours result of task p1.15-56 and the update's five of
@@ -34,6 +36,12 @@ first item of the pile's `FOLLOWUPS.md`.
 | File | Written for | From meshmaster.dk's |
 |---|---|---|
 | `RouteFloodPayload.json` | task p1.29-86, the `route.flood` job type | task p4.58-282 |
+| `HeartbeatConsole.json` | task p1.31-88, the heartbeat's `console` member | task p4.63-291 |
+| `AgentHeartbeatConsole.json` | the same, **nesting** `HeartbeatConsole.json`: `AgentHeartbeat.json` with the member appended, as the update's and the settings' pairs are | task p4.63-291 |
+| `ConsoleReply.json` | task p1.31-88, the `console` member of a heartbeat's reply, **nesting** `ConsoleAsk.json` | task p4.63-291 |
+| `ConsoleAsk.json` | the ask itself: an id and one of the board's own lines | task p4.63-291 |
+| `HeartbeatReplyConsole.json` | the whole reply, **nesting** `ConsoleReply.json`; written in `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings` | task p4.63-291 |
+| `ConsoleResult.json` | task p1.31-88, the one result: `POST /agent/v1/console/{id}/result` | task p4.63-291 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and

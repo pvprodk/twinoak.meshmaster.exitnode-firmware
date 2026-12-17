@@ -53,6 +53,8 @@
 #include "StorageHealth.h"
 #include "agent/AgentClient.h"
 #include "agent/TlsRoots.h"
+#include "console/Asked.h"
+#include "console/CaptureStream.h"
 #include "console/Console.h"
 #include "console/StreamOut.h"
 #include "mesh/AgentMesh.h"
@@ -185,6 +187,15 @@ mm::settings::Reported reported;
 // nothing else of the uplink in flight. A second 7 168-byte buffer here was 7 168 bytes of a V3's
 // static RAM for a body that is never live at the same time as a reply.
 mm::SettingsAskKeys settingsAskKeys;
+
+// What this board answers when MeshMaster asks what its console would print (task p1.31-88). It is
+// the loop's `IConsoleProvider`: the heartbeat's `console` member is this object's table, the ask in
+// the reply goes to it, and its one result is posted for it. The machine is portable
+// (src/console/Asked.h) and its seams are the printer below and the clock; the report is captured
+// into `mm::AgentClient::callScratch()` - no call of the uplink is in flight while `step()` runs -
+// and the result's JSON is the only RAM of its own, because it has to survive until the server has
+// taken it.
+mm::console::Asked consoleAsked;
 
 uint32_t uplinkMemoryFailuresSeen = 0;  // AgentClient::memoryFailures() as last handed to the observer
 uint32_t uplinkCallsSeen = 0;           // KeepAlive's call count as last handed to the observer's gate (task p1.8-31)
@@ -1248,6 +1259,68 @@ void doReboot() {
   board.reboot();
 }
 
+// ---- what MeshMaster is answered (task p1.31-88) --------------------------------------------
+//
+// The printer behind `src/console/Asked.h`'s one seam: **the very functions the serial console
+// calls**, with a bounded capture in place of the serial port (src/console/CaptureStream.h). There
+// is one copy of every report, so the bytes the server is sent are the bytes the port would have
+// carried - and nothing here sets, erases, fetches, switches, scans or goes on the air, which is
+// what the rows the table leaves out mean.
+class ConsolePrinter final : public mm::console::Printer {
+ public:
+  void print(int row, mm::TextOut& out) override {
+    mm::CaptureStream stream(out);
+    switch (static_cast<mm::console::Row>(row)) {
+      case mm::console::Row::Status: printStatus(stream); return;
+      case mm::console::Row::Mesh: printMesh(stream); return;
+      case mm::console::Row::Server: printServer(stream); return;
+      case mm::console::Row::Jobs: printJobs(stream); return;
+      case mm::console::Row::Sessions: printSessions(stream); return;
+      case mm::console::Row::Errors: printErrors(stream); return;
+      case mm::console::Row::Reboots: printReboots(stream); return;
+      case mm::console::Row::Dump: printDump(stream); return;
+      case mm::console::Row::Update: printUpdate(stream); return;
+      // `get` with no key: the console's own report, into the capture rather than the port
+      // (mm::describeEverySetting - one function, two callers), so a secret is `set` or `unset`
+      // here exactly as it is there.
+      case mm::console::Row::Get: console.printEverySetting(out); return;
+      case mm::console::Row::MqttStatus: printMqttStatus(stream); return;
+      // Neither of these is ever printed from here: `reboot` is one line of src/console/Asked.cpp's
+      // own, and `Count` is not a row.
+      case mm::console::Row::Reboot:
+      case mm::console::Row::Count: return;
+    }
+  }
+
+  // An ask waits for a job to end rather than reading counters that are moving under it.
+  bool jobOpen() const override { return jobs.openJob() != nullptr; }
+
+  // A board in the middle of an update is not a board to restart from a web page: the ask's own
+  // sentence while one is in hand, and the trial's while a switched image is proving itself.
+  const char* whyNoReboot() const override {
+    if (const char* const asking = asked.whyNotNow()) return asking;
+    if (updater.onTrial()) {
+      return "a firmware is on trial; it has to end before this board is restarted from MeshMaster";
+    }
+    return nullptr;
+  }
+
+  // The reason where every restart's reason is kept (src/Health.h) - a reason of its own beside
+  // *asked for on the console*, so that `reboots` says which asked - then what waits in RAM given
+  // its one try, and then the restart.
+  void reboot() override {
+    mm::healthNoteReboot("asked for from MeshMaster");
+    const mm::AgentLoop::Posted posted = agent.postWhatWaits();
+    LOG_W("console: %d result(s) and %u observation(s) went out before the restart", posted.results,
+          static_cast<unsigned>(posted.observations));
+    Serial.flush();
+    delay(100);
+    board.reboot();
+  }
+};
+
+ConsolePrinter consolePrinter;
+
 // The settings store behind the provider's one seam (src/settings/Reported.h): NVS here, a map in
 // the native tests. `forget` is the ask's *unset it*, which the console has no line for.
 class StoredValues final : public mm::settings::ValueStore {
@@ -1581,6 +1654,21 @@ void setup() {
     agent.setSettingsProvider(&reported, &settingsAskKeys, mm::AgentClient::callScratch(),
                               mm::settings::kCallScratchCap);
   }
+  // And what this board answers when MeshMaster asks what its console would print (task p1.31-88):
+  // the loop carries the member, the ask and the result and decides none of them, and a board that
+  // writes no member is never asked. **After** the console's own `begin()` below would be too late
+  // for nothing - the provider only runs a report from `loop()` - but the capture it is given is
+  // `mm::AgentClient::callScratch()`, the one buffer a call works in, which is free at that moment
+  // because `agent.loop()` has returned by then and nothing of the uplink is in flight.
+  {
+    mm::console::Asked::Seams consoleSeams;
+    consoleSeams.printer = &consolePrinter;
+    consoleSeams.epoch = &clockForLog;
+    consoleSeams.capture = mm::AgentClient::callScratch();
+    consoleSeams.captureCap = mm::settings::kCallScratchCap;
+    consoleAsked.begin(consoleSeams);
+    agent.setConsoleProvider(&consoleAsked);
+  }
   if (!server.configured()) LOG_I("server: not configured; set meshmaster.token (meshmaster.url is https://meshmaster.dk unless set)");
 #ifdef DISPLAY_CLASS
   if (display_ok) {
@@ -1694,6 +1782,14 @@ void loop() {
   // and storing a setting writes NVS and then reprograms the radio, the WiFi or the brokers. So an
   // ask waits for this line, as an update's ask waits for the one above.
   reported.step();
+
+  // And the one line MeshMaster asked this board's console for, run here and nowhere else (task
+  // p1.31-88): a reply hands the ask over from inside the heartbeat, which on this board can be
+  // inside a job, and a report reads the mesh's counters, the observer's slots and the log ring. So
+  // an ask waits for this line too - and the capture it writes into is
+  // `mm::AgentClient::callScratch()`, which `agent.loop()` above has finished with. The restart a
+  // `reboot` earned, once its result was taken, is taken here as well.
+  consoleAsked.step();
 
   // One piece of a fetch a pass, and only when one is running: at most one request, so the mesh,
   // the console, the observer and the watchdog above all had their turn before it and have it

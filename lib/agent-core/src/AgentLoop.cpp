@@ -163,6 +163,15 @@ void AgentLoop::loop() {
     doSettings();
     return;
   }
+  // And the console's turn, for the same reason (task p1.31-88): a person is on the exit node's
+  // page waiting for what the board's console printed, and the server ends the ask after five
+  // minutes without an answer. One post a turn, and the flag is set by a heartbeat that was
+  // answered, so this is a step of the loop and not a loop of its own - and the ask itself is run
+  // from the provider's own loop, never from here and never from inside the heartbeat.
+  if (consoleDue_) {
+    doConsoleResult();
+    return;
+  }
   // A claim before the batch: the server said work was waiting, and a job on the air is what
   // this exit node is for. One claim per heartbeat that said so.
   //
@@ -289,6 +298,16 @@ void AgentLoop::buildHeartbeat(Heartbeat& hb) {
   if (settingsProvider_ != nullptr) {
     settings_ = HeartbeatSettings();
     if (settingsProvider_->describeSettings(settings_)) hb.settings = &settings_;
+  }
+  // The console, last of all (task p1.31-88; meshmaster.dk's D-59 and its task p4.63-291): the
+  // lines this build will answer for, as its own console spells them. Writing the member at all is
+  // what says the board can be asked, so there is nothing at all when there is no provider or when
+  // it answers false - and then the heartbeat is byte for byte what it was. This library knows only
+  // that it is an object the provider fills.
+  hb.console = nullptr;
+  if (consoleProvider_ != nullptr) {
+    console_ = HeartbeatConsole();
+    if (consoleProvider_->describeConsole(console_)) hb.console = &console_;
   }
 }
 
@@ -487,6 +506,16 @@ bool AgentLoop::doHeartbeat() {
     if (settingsStore_ != nullptr) settingsStore_->wipe();
     settingsDue_ = true;
   }
+  // The console (task p1.31-88). The ask as it came - the same `id` again included, because what is
+  // new is the provider's to decide - and then the turn a waiting result gets. The provider runs
+  // nothing here: this is inside the heartbeat, which on this board can be inside a job.
+  if (consoleProvider_ != nullptr) {
+    if (reply.hasConsole && reply.console.hasAsk) consoleProvider_->onConsoleAsk(reply.console.ask);
+    if (reply.consoleRefused) {
+      LOG_W("server: the heartbeat reply carried a `console` this agent could not read; it was dropped");
+    }
+    consoleDue_ = true;
+  }
   LOG_D("server: heartbeat reply: serverTime %s, budget %d/min gap %d s, poll %d s, jobs waiting %s",
         reply.serverTime, reply.budget.maxTransactionsPerMinute, reply.budget.minGapSeconds, reply.pollIntervalS,
         reply.jobsWaiting ? "yes" : "no");
@@ -623,6 +652,39 @@ bool AgentLoop::doSettingsReport() {
   LOG_W("settings: the report did not go through; it is posted again at the next heartbeat");
   noteFailure(server_->lastCall());
   return true;
+}
+
+void AgentLoop::doConsoleResult() {
+  consoleDue_ = false;
+  if (consoleProvider_ == nullptr) return;
+  long long id = 0;
+  const char* body = nullptr;
+  size_t len = 0;
+  if (!consoleProvider_->resultToPost(id, body, len) || body == nullptr || len == 0) return;
+  bool notFound = false;
+  bool refused = false;
+  const bool ok = meter_.spend(len, [&] { return server_->postConsoleResult(id, body, len, notFound, refused); });
+  consoleProvider_->onConsoleResultPosted(id, ok, notFound, refused);
+  if (ok) {
+    LOG_I("console: the result of ask %lld was taken by the server", id);
+    succeeded();
+    return;
+  }
+  if (notFound) {
+    // The one 404: the ask has ended, or is not this exit node's. The server has nothing to record
+    // and nothing to wait for, so this is an answer and not a failure - it earns no backoff, as an
+    // update's own 404 and a settings result's do not.
+    LOG_W("console: the server does not know ask %lld; its result is not posted again", id);
+    return;
+  }
+  if (refused) {
+    // The 400: a field over its bound, named, and nothing of the result stored. The same bytes
+    // again would earn the same answer, so this is an answer too - the provider heard it.
+    LOG_W("console: the server would not store the result of ask %lld as it stands", id);
+    return;
+  }
+  LOG_W("console: the result of ask %lld did not go through; it is posted again at the next heartbeat", id);
+  noteFailure(server_->lastCall());
 }
 
 AgentLoop::Posted AgentLoop::postWhatWaits() {

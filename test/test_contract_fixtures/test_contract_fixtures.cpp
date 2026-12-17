@@ -8,9 +8,10 @@
 // From F-01 on, the tests that round-trip the agent's envelopes read the same files.
 //
 // The second half of this file is tests/fixtures/contracts-ahead/, the envelopes a task writes
-// here from its own line while meshmaster.dk has not landed them. **One waits**:
+// here from its own line while meshmaster.dk has not landed them. **Seven wait**:
 // `RouteFloodPayload.json`, the payload of the job type task p1.29-86 built, from the contract
-// text that repository's task p4.58-282 carries word for word.
+// text that repository's task p4.58-282 carries word for word; and the console's six (task
+// p1.31-88), from its task p4.63-291, which had not run when this side did.
 
 #include <gtest/gtest.h>
 
@@ -244,11 +245,11 @@ TEST(ContractFixtures, TheNestedOnesAreHeldVerbatimByTheirEnvelope) {
 // two can be compared byte for byte and a wire the two ends do not agree on is found before any
 // release.
 //
-// **One waits today**, and the ten before it came across in two syncs - the neighbours result and
-// the update's five on 19 November (tasks p1.15-56 and p1.15-61), and the four claims and answers
-// of tasks p1.20-69 and p1.20-70 in task p1.25-77's sync, each the same bytes as the line that had
-// waited. A task that writes a waiting fixture adds `{"Name.json", kName}` to `kWaiting`, with
-// the line it carries above it, and `NoneOfThemIsUnaccountedFor` fails until it does.
+// **Seven wait today**, and the ten before them came across in two syncs - the neighbours result
+// and the update's five on 19 November (tasks p1.15-56 and p1.15-61), and the four claims and
+// answers of tasks p1.20-69 and p1.20-70 in task p1.25-77's sync, each the same bytes as the line
+// that had waited. A task that writes a waiting fixture adds `{"Name.json", kName}` to `kWaiting`,
+// with the line it carries above it, and `NoneOfThemIsUnaccountedFor` fails until it does.
 
 struct Waiting {
   const char* name;
@@ -262,8 +263,44 @@ struct Waiting {
 // own; the scope is what this sample is for.
 const char kRouteFloodPayload[] = "{\"scope\":\"dk-jylland\"}\n";
 
+// The console's six (task p1.31-88; meshmaster.dk's task p4.63-291): what a board answers when
+// MeshMaster asks it what its console would print. The heartbeat's member and the heartbeat that
+// carries it, the member of a reply and the ask inside it, the whole reply, and the one result.
+// Every one of them is the line its task carries word for word; the two that are built from
+// another file - the heartbeat and the whole reply - are `AgentHeartbeat.json` with the member
+// appended and `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings`,
+// which is how the update's pair and the settings' were written here before them.
+const char kHeartbeatConsole[] =
+    "{\"commands\":[\"status\",\"mesh\",\"server\",\"jobs\",\"sessions\",\"errors\",\"reboots\",\"dump\","
+    "\"update\",\"get\",\"get mqtt.status\",\"reboot\"]}\n";
+const char kConsoleAsk[] = "{\"id\":31,\"command\":\"status\"}\n";
+const char kConsoleReply[] = "{\"ask\":{\"id\":31,\"command\":\"status\"}}\n";
+const char kConsoleResult[] =
+    "{\"at\":\"2026-12-16T17:40:12Z\",\"output\":\"firmware  0.7.14\\r\\nboard     heltec_v3\\r\\n\","
+    "\"cut\":false}\n";
+const char kHeartbeatReplyConsole[] =
+    "{\"serverTime\":\"2026-09-23T14:00:01Z\",\"budget\":{\"maxTransactionsPerMinute\":2,"
+    "\"minGapSeconds\":20},\"pollIntervalS\":30,\"jobsWaiting\":true,"
+    "\"console\":{\"ask\":{\"id\":31,\"command\":\"status\"}}}\n";
+const char kAgentHeartbeatConsole[] =
+    "{\"agentVersion\":\"0.3.1\",\"transport\":\"onboard\",\"at\":\"2026-09-23T14:00:00Z\","
+    "\"companionPublicKey\":\"a1b2\",\"companionFirmware\":\"v1.17.1\",\"radio\":{\"freqMHz\":869.618,"
+    "\"bwKHz\":62.5,\"sf\":8,\"cr\":8},\"jobTypes\":[\"status\",\"telemetry\",\"neighbours\","
+    "\"config.read\",\"config.apply\",\"cli\",\"trace\",\"discover\",\"advert.request\",\"clock.sync\","
+    "\"password.set\",\"acl.set\",\"reboot\"],\"budget\":{\"maxTransactionsPerMinute\":2,"
+    "\"minGapSeconds\":20},\"companionConnected\":true,\"queueDepth\":0,\"errors\":{\"uplink\":0},"
+    "\"board\":\"heltec_v3\",\"nextCheckInS\":3600,\"maxTransactionsThisWake\":12,"
+    "\"console\":{\"commands\":[\"status\",\"mesh\",\"server\",\"jobs\",\"sessions\",\"errors\","
+    "\"reboots\",\"dump\",\"update\",\"get\",\"get mqtt.status\",\"reboot\"]}}\n";
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
+    {"HeartbeatConsole.json", kHeartbeatConsole},
+    {"AgentHeartbeatConsole.json", kAgentHeartbeatConsole},
+    {"ConsoleReply.json", kConsoleReply},
+    {"ConsoleAsk.json", kConsoleAsk},
+    {"HeartbeatReplyConsole.json", kHeartbeatReplyConsole},
+    {"ConsoleResult.json", kConsoleResult},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -290,6 +327,41 @@ TEST(WaitingFixtures, NoneOfThemIsUnaccountedFor) {
     }
     EXPECT_TRUE(held) << name << " is waiting and no test holds it to the line of the task that wrote it";
   }
+}
+
+// The console's four that nest (task p1.31-88): the same rule the copied tree's pairs are held to,
+// over the files that wait. A member that is a file of its own appears inside the envelope that
+// carries it, byte for byte - and the heartbeat is `AgentHeartbeat.json` with the member appended,
+// which is what makes the two one sample rather than two agents.
+TEST(WaitingFixtures, TheConsolesNestedOnesAreHeldVerbatimByTheirEnvelope) {
+  const std::string member = read_file(ahead_dir() / "HeartbeatConsole.json");
+  const std::string heartbeat = read_file(ahead_dir() / "AgentHeartbeatConsole.json");
+  const std::string replyMember = read_file(ahead_dir() / "ConsoleReply.json");
+  const std::string reply = read_file(ahead_dir() / "HeartbeatReplyConsole.json");
+  const std::string ask = read_file(ahead_dir() / "ConsoleAsk.json");
+  const std::string result = read_file(ahead_dir() / "ConsoleResult.json");
+  for (const std::string* one : {&member, &heartbeat, &replyMember, &reply, &ask, &result}) {
+    ASSERT_FALSE(one->empty());
+  }
+
+  const auto body = [](const std::string& text) { return text.substr(0, text.size() - 1); };
+  EXPECT_NE(std::string::npos, heartbeat.find(body(member)))
+      << "AgentHeartbeatConsole.json no longer holds HeartbeatConsole.json verbatim";
+  EXPECT_NE(std::string::npos, reply.find(body(replyMember)))
+      << "HeartbeatReplyConsole.json no longer holds ConsoleReply.json verbatim";
+  EXPECT_NE(std::string::npos, replyMember.find(body(ask)))
+      << "ConsoleReply.json no longer holds ConsoleAsk.json verbatim";
+
+  const std::string whole = read_file(fixtures_dir() / "AgentHeartbeat.json");
+  ASSERT_FALSE(whole.empty());
+  std::string base = whole;
+  while (!base.empty() && (base.back() == '\n' || base.back() == '\r')) base.pop_back();
+  ASSERT_FALSE(base.empty());
+  EXPECT_EQ(base.substr(0, base.size() - 1), heartbeat.substr(0, base.size() - 1))
+      << "AgentHeartbeatConsole.json is no longer AgentHeartbeat.json plus the console member";
+
+  // The result is nobody's member: a body of its own, on a route of its own.
+  EXPECT_EQ(std::string::npos, reply.find(body(result)));
 }
 
 TEST(WaitingFixtures, NoneOfThemIsInTheCopiedTreeOrItsManifest) {

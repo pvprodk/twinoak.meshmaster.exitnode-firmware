@@ -1566,6 +1566,94 @@ could drift. Nothing is bounded here either; the bounds are
 `docs/dev/exit-node-settings.md`'s, and a field over one has the server refuse the
 report by name while the exit node stays on the air.
 
+### 6.7 `IConsoleProvider` — what your console would print, asked for (optional)
+
+Since `0.7.14`. A person on meshmaster.dk may ask an exit node **what its console
+would print for one line**, and read the answer on its page. It is not a console:
+the unit offers the list of lines it answers, the server may only ask for one of
+them, and nothing is parsed from the server at all.
+
+**It is not a job**, for the update's and the settings' own reason, so it travels
+in the heartbeat and in the reply to it, and the answer has a route of its own.
+
+**This library does not know what a command is.** Not a name, not what one
+prints, not what is safe to run. What it knows is that the heartbeat has a
+`console` member, that the reply may carry an ask, that there is a result to post,
+and that somebody else does all of it:
+
+```cpp
+class MyConsole : public mm::IConsoleProvider {
+ public:
+  bool describeConsole(mm::HeartbeatConsole& out) override {
+    out.commands = kLines;          // yours, valid until the heartbeat has been posted
+    out.commandCount = kLineCount;  // at most mm::kMaxConsoleCommands (24)
+    return true;                    // false, or no provider: no member, and never asked
+  }
+  void onConsoleAsk(const mm::ConsoleAsk& ask) override {
+    keepItForLater(ask);            // id and command; run it from your own loop
+  }
+  bool resultToPost(long long& id, const char*& body, size_t& len) override {
+    if (!resultWaits_) return false;
+    id = askId_;                    // the ask's own id
+    body = body_;                   // mm::writeConsoleResult wrote these bytes
+    len = bodyLen_;                 //   into a buffer of yours
+    return true;
+  }
+  void onConsoleResultPosted(long long id, bool taken, bool notFound, bool refused) override {
+    if (taken || notFound || refused) resultWaits_ = false;  // only a call that did
+  }                                                         //   not go through goes again
+};
+
+MyConsole console;
+agent.setConsoleProvider(&console);
+// or never call it, and nothing changes
+```
+
+Unlike the settings, **the body is yours and the library never writes it**: you
+call `mm::writeConsoleResult(result, buffer, cap)` with the output you captured,
+the time it ran and whether you had more than you sent, and hand the bytes over.
+That is because the bytes have to survive from the moment a command ran until the
+server takes them — which is a later pass of the loop and several calls away — so
+a buffer the uplink lends you for the length of one call will not do for them. A
+buffer like that is exactly what the **capture** should be, though: the Heltec
+runs the command into `mm::AgentClient::callScratch()` from its own loop, where no
+call is in flight, and keeps only the finished result (5 120 bytes) of its own.
+
+Six things to know, and then it is done:
+
+- **Absent is a first-class answer, and here it is also a lock.** No provider, or
+  a provider that returns `false`, means there is no `console` member in the body
+  at all — and the server's own rule is that an exit node which writes no member
+  is **never asked**. A unit that implements none of this cannot be asked anything
+  even by a person who tries. An empty list is the same answer said out loud.
+- **Nothing is copied.** `commands` and the strings in it must be valid until the
+  heartbeat has been posted, as `HeartbeatIdentity`'s strings are. The `command`
+  of an ask, on the other hand, is a buffer of the reply's and is **yours to keep**
+  — copy it before `onConsoleAsk` returns.
+- **The ask is checked for shape and nothing else.** A `console` whose ask has no
+  `id`, no `command`, an empty command, one over `mm::kMaxConsoleCommandLen` (32)
+  or one holding a control character is **dropped with the rest of the reply still
+  taken**, and a line says so: nothing that could not be shown in a log line
+  reaches your provider. Whether the command is one of yours is yours to say — match
+  it against your own list, whole.
+- **`onConsoleAsk` is called from inside the heartbeat**, which on some consumers
+  happens inside a running job. Keep the ask and run it from your own loop, as you
+  would an update's — and not while a job is on the air, or you are reading
+  counters that are moving under you.
+- **The same `id` is never run twice.** The server carries the ask in every reply
+  until it has a result, so you will be handed it again; keep the result you wrote
+  and offer that one instead. One post goes out per heartbeat's turn.
+- **Three answers end it and one does not.** 200 taken, 404 the server does not
+  know the ask, 400 it will not store the result as it stands — each of those is an
+  *answer*, earns no backoff and counts no failure, and the result is finished.
+  Anything else is a call that did not go through, and the same bytes go again at
+  the next heartbeat's turn.
+
+The bound on the output is the server's: **8 192 bytes**, and a unit may send
+less, saying so with `cut`. `mm::kMaxConsoleOutputLen` is that figure. What a
+restart, if your list has one, must do is answer first and restart when the post
+was taken — a 404 restarts nothing.
+
 ## 7. `IJobExtension` — your own job types
 
 `agent/IJobExtension.h`. A claimed job whose `type` is none of the fourteen is
@@ -1751,7 +1839,17 @@ goes. The copied tree is the contract; this one is a promissory note, and a
 difference between them is a wire the two ends do not agree on, found before a
 release rather than after.
 
-**None waits there today.** Ten have, and all ten came across the same bytes as
+**Six wait there today**, all of the console (§6.7), written from task p1.31-88's
+own line while meshmaster.dk's pile 4.63 had not run:
+`HeartbeatConsole.json` and `AgentHeartbeatConsole.json` for the heartbeat's
+member, `ConsoleAsk.json`, `ConsoleReply.json` and `HeartbeatReplyConsole.json`
+for the ask in its reply, and `ConsoleResult.json` for the result. Two of them are
+**this end's reading of the contract and not a line of it**: the heartbeat with
+the member, which is the base fixture plus the member, and the reply with it,
+which is the settings sibling's shape with `console` in place of `settings`. Those
+two are the bytes to compare first at the sync.
+
+**Ten have waited before now**, and all ten came across the same bytes as
 the lines that had waited: the neighbours result and the update's five in the sync
 of 19 November (below), and `0.7.6`'s four — `ClaimRequestLeft.json`,
 `JobResultReplyWaiting.json`, `ClaimRequestHolding.json` and

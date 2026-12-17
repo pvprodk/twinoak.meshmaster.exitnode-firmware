@@ -115,6 +115,11 @@ class AgentClient : public IUplink, private uplink::Transport {
   // node's. Both are answers and not failures to back off from (agent/IUplink.h).
   bool postSettingsReport(const char* body, size_t len, bool& refused) override;
   bool postSettingsResult(long long askId, const char* body, size_t len, bool& notFound) override;
+  // POST /agent/v1/console/{id}/result (task p1.31-88): what this board's console printed for the
+  // one line the server asked for. The exit node's own route again, not a job's, and down the same
+  // path as every other call. `notFound` is the one 404 - the ask has ended - and `refused` the 400
+  // a field over its bound earns; both are answers and not failures to back off from.
+  bool postConsoleResult(long long askId, const char* body, size_t len, bool& notFound, bool& refused) override;
 
   // ---- the firmware routes (task p1.15-59) ---------------------------------------------------
   //
