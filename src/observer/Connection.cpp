@@ -308,6 +308,11 @@ bool Connections::heapAllows(Slot& s) {
   // p1.32-94). The sum above is what a slot costs *at rest*; this is the peak while it opens,
   // and on 16 December it was the peak that took Risskov under the floor. Nothing is asked until
   // a handshake has been measured on this boot, and then the three figures are the reason.
+  //
+  // It asks for the floor on top of the handshake and nothing else - no room for a call of the
+  // uplink - because since task p1.31-95 no call of any kind runs inside a slot's handshake: they
+  // all wait for the turn first (Connection.h, "The gate"). The one exception is a call that
+  // waited the fifteen seconds and went anyway, which `get mqtt.status`'s `turns` line counts.
   const HandshakeCost h = lastHandshake();
   if (h.any && free < h.took() + kHeapFloorBytes) {
     std::snprintf(s.lastError, sizeof s.lastError, "heap %lu free, the last handshake took %lu, floor %lu",

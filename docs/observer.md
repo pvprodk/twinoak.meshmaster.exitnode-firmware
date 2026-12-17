@@ -394,23 +394,32 @@ So:
   a slot of this board has made a
   handshake, the board measures what it cost (free heap before, the least during,
   and when - `get mqtt.status`'s `handshake` lines) and the gate asks for **free
-  heap less that, at or above the floor** as well. Until one has been measured on
+  heap less that, at or above the floor** as well. It asks for the floor on top of
+  the handshake and **no room for a call of the uplink**, because since task
+  p1.31-95 no call runs inside a slot's handshake: they all wait for the turn
+  first (the bullet below). Until one has been measured on
   this boot the gate is the sum above and nothing else. A slot the second
   condition refuses reads
   `heap 42000 free, the last handshake took 26404, floor 16384` and looks again
   every five seconds, as it always has.
 - **One handshake at a time, the uplink's included, on a board without PSRAM**
   (task p1.32-94). Two slots never open at once - the second waits for the
-  first's handshake - and since this task the **MeshMaster uplink takes the same
+  first's handshake - and since that task the **MeshMaster uplink takes the same
   turn**: a slot does not begin to connect while a call of the uplink is in
-  flight, and a call that has to open a connection waits for a slot's handshake
-  to end, **fifteen seconds at most**, and then goes anyway. The uplink is never
-  the one to lose, so the wait is bounded and the call is always made. A call
-  that reuses the kept connection makes no handshake and waits for nothing. On a
-  board **with** PSRAM none of this applies - the large mbedtls allocations go
-  there, so two handshakes never meet in the internal heap - and nothing on a V4
-  or an M7 waits for anything it did not wait for before. `get mqtt.status`'s
-  `turns` line says which board it is and how often a call has had to wait.
+  flight, and **every call of the uplink waits for a slot's handshake to end
+  before it begins**, *fifteen seconds at most*, and then goes anyway. The uplink
+  is never the one to lose, so the wait is bounded and the call is always made.
+  **Every call, and not only one that opens a connection** (task p1.31-95): a
+  call over the kept connection makes no handshake of its own, but it still takes
+  6 000 to 9 000 bytes of heap while it runs, and one of those inside a slot's
+  handshake is what took Risskov to 2 740 free bytes on 16 December. The waiting
+  costs an ordinary call nothing - there is nothing to wait for unless a slot is
+  opening at that moment, and a slot's handshake against a broker lasts a second
+  or two. On a board **with** PSRAM none of this applies - the large mbedtls
+  allocations go there, so two handshakes never meet in the internal heap - and
+  nothing on a V4 or an M7 waits for anything it did not wait for before.
+  `get mqtt.status`'s `turns` line says which board it is and how often a call
+  has had to wait.
 - **A fetch of a release closes every slot, and nothing opens while it runs.**
   Before the first request of a fetch leaves — whether meshmaster.dk's *Update*
   started it or `update fetch` at the console — every slot that is up or opening
@@ -555,7 +564,7 @@ asks:
 | `nbr: …` | the neighbour report ([*Neighbours*](#neighbours)): when the next cycle runs (`next in 22h 41m`; `running (discovery, 42 s left)` or `running (query 3 of 7)` while one does; `due, waiting for a slot` when it is time but no broker is connected; `off (mqtt.neighbors off)`), how the last report went and how long ago (`ok`, `skipped (heap)`, `failed` — no slot took it — `no slot`, or `none yet`), how many repeaters are in the table now and how many of the last cycle's answered. `discover.scopes` prints the table itself |
 | `uplink  …` | how often the uplink's call has failed for want of memory, how many calls it has made, and what the last one cost (`status`'s `uplink` line has the same, with the kept connection) |
 | `handshake slot N: …` | **what that slot's last handshake cost the internal heap** (task p1.32-94): the free heap before it, the least seen while it ran, what the two make - *N taken* - and how long ago. It is the figure the `memory` line's second condition is made of, and until a slot has made one on this boot it reads `none measured yet` and the gate asks for the sum alone. A *taken* figure climbing over the boots is a board whose handshake is getting more expensive, and the figure to put in a bench note |
-| `turns  …` | **who may make the next handshake** (task p1.32-94). On a board without PSRAM: whether anybody is in one now, how many calls of the uplink have had to wait for a slot, the longest such wait, how many waited the whole fifteen seconds and went anyway, and how many times a slot was told to wait for a call. `0 went anyway` is a board where every handshake ended well inside the bound. On a board with PSRAM it says so and counts nothing: the large TLS buffers are in PSRAM there, so two handshakes never meet |
+| `turns  …` | **who may make the next handshake** (tasks p1.32-94 and p1.31-95). On a board without PSRAM: whether anybody is in one now, how many **calls** of the uplink have had to wait for a slot - every call waits, not only one that opens a connection - the longest such wait, how many waited the whole fifteen seconds and went anyway, and how many times a slot was told to wait for a call. `0 went anyway` is a board where every handshake ended well inside the bound; **above zero is a handshake that did not end in fifteen seconds**, and the one figure of this line to send back. On a board with PSRAM it says so and counts nothing: the large TLS buffers are in PSRAM there, so two handshakes never meet |
 | `tls  …` | where the TLS buffers are: PSRAM on a V4 (with how many allocations went there and how many had to fall back to internal heap - a V4 with fallbacks is a V4 whose PSRAM is full, which should not happen), the internal heap on a V3 |
 | `stack  …` | the **loop task** first — the same line the boot and `status` print, there for scale — and then each slot's task stack and the least of it that was ever free since the slot opened, read on the task itself; the bench's figure for whether the stack could be smaller ([`console.md`](console.md#the-stack-lines-and-the-command-each-one-is-in)) |
 

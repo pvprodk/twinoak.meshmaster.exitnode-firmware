@@ -10,7 +10,11 @@
 // (src/platform/Handshakes.h): two slots and an uplink over a thousand random steps with no two
 // handshakes overlapping, a call that waits the fifteen-second bound and then goes, the gate
 // asking for what a slot's handshake was measured taking, a V3 that holds one slot and says so,
-// and a board with PSRAM that waits for nothing it did not wait for before.
+// and a board with PSRAM that waits for nothing it did not wait for before. Task p1.31-95 made
+// the rule **every** call of the uplink's and not only one that opens a connection, so the
+// thousand steps now hold that no call of any kind overlaps a slot's handshake, a call over the
+// kept connection waits on a board that takes turns and not on one with PSRAM, and a slot that
+// asks while a call is in flight and a call that asks while a slot handshakes both end.
 //
 // Nothing here opens a socket: the client is `FakeClient` below, the heap two numbers, the clock
 // two counters, and the uplink `FakeUplink` - src/agent/KeepAlive.h's policy over a transport
@@ -325,6 +329,11 @@ FakeClient* g_turnClients = nullptr;
 int g_handshakeLooks = 1;
 int g_restSeenSlot = -1;
 int g_looksLeft = 0;
+// An observer pass run from inside the rest (task p1.31-95). On a board the loop task is the one
+// that waits *and* the one that asks for a slot, so "a slot asks while a call is in flight" is a
+// moment that exists only inside the wait - this is the seam that makes it exist here. nullptr,
+// which is every test but the one, leaves the rest exactly as task 94 wrote it.
+Connections* g_restPass = nullptr;
 
 void fakeRest(uint32_t ms);
 
@@ -391,6 +400,7 @@ struct Rig {
     g_handshakeLooks = 1;
     g_restSeenSlot = -1;
     g_looksLeft = 0;
+    g_restPass = nullptr;
     link.begin(clients, env, identity, status, &reportLine, nullptr);
     link.setAdvertSource(&advert);
 
@@ -458,6 +468,7 @@ void fakeRest(uint32_t ms) {
   if (g_looksLeft > 0 && --g_looksLeft == 0 && g_turnClients != nullptr) {
     g_turnClients[slot].accept();  // the broker answered: the handshake is over
     g_restSeenSlot = -1;
+    if (g_restPass != nullptr) g_restPass->loop();  // ...and the observer asks, inside the call
   }
 }
 
@@ -468,18 +479,22 @@ struct FakeUplink : public mm::uplink::Transport {
   mm::uplink::KeepAlive line;
   bool alive = false;        // whether the client still sees a kept connection
   bool answer = true;        // whether the exchange is answered
-  int handshakesSeen = 0;    // exchanges that began on a new connection
-  int overlaps = 0;          // ...with a slot in its own handshake at the same moment
+  int callsSeen = 0;         // exchanges made, of either kind
+  int handshakesSeen = 0;    // ...of which, those that began on a new connection
+  // Calls made with a slot in its own handshake at the same moment. **Every** call is counted
+  // here since task p1.31-95, not only the ones that make a handshake of their own: a call over
+  // the kept connection takes heap while it runs too, and the whole of that task is that it no
+  // longer runs inside a slot's handshake either.
+  int overlaps = 0;
   uint32_t longestWaitMs = 0;
 
   bool connected() override { return alive; }
   void close() override { alive = false; }
   mm::uplink::Attempt exchange(mm::uplink::Root) override {
     mm::uplink::Attempt a;
-    if (line.lastHandshook()) {
-      handshakesSeen++;
-      if (g_turn != nullptr && g_turn->slotHandshaking() >= 0) overlaps++;
-    }
+    callsSeen++;
+    if (line.lastHandshook()) handshakesSeen++;
+    if (g_turn != nullptr && g_turn->slotHandshaking() >= 0) overlaps++;
     a.code = answer ? 200 : 0;
     alive = answer;
     return a;
@@ -1204,7 +1219,12 @@ TEST(Handshakes, NoTwoHandshakesOverlapAndTheUplinkNeverWaitsMoreThanFifteenSeco
   EXPECT_EQ(0, bothConnecting);
   EXPECT_GT(everConnected, 0) << "the run never got a slot connected: it proved nothing";
   EXPECT_GT(uplink.handshakesSeen, 0) << "the uplink never made a handshake: it proved nothing";
-  EXPECT_EQ(0, uplink.overlaps) << "a call of the uplink's made its handshake while a slot was in one";
+  EXPECT_GT(uplink.callsSeen, uplink.handshakesSeen)
+      << "every call of the run made a handshake: the kept connection was never reused, so the "
+         "rule of task p1.31-95 was never reached";
+  EXPECT_EQ(0, uplink.overlaps)
+      << "a call of the uplink's ran while a slot was in its handshake, and none of this run's "
+         "waited the whole bound";
   EXPECT_LE(uplink.longestWaitMs, mm::platform::kHandshakeWaitMs)
       << "a call waited longer than the bound; the longest was " << uplink.longestWaitMs << " ms";
   EXPECT_GT(r.turn.stats().uplinkWaits, 0u) << "no call ever had to wait: the test did not reach the rule";
@@ -1230,19 +1250,49 @@ TEST(Handshakes, ACallWaitsTheBoundAndThenGoesAnyway) {
   EXPECT_EQ(0, r.turn.slotHandshaking()) << "and the slot still holds its own turn";
 }
 
-// A call of the uplink that reuses what is kept makes no handshake and waits for nothing.
-TEST(Handshakes, ACallOverAKeptConnectionWaitsForNothing) {
+// A call of the uplink that reuses what is kept makes no handshake of its own - and on a board
+// that takes turns it waits for a slot's handshake all the same (task p1.31-95). It takes 6 000
+// to 9 000 bytes while it runs, and a slot's handshake has none to spare: Risskov's post of
+// 22:24:46 on 16 December fell inside slot 2's handshake and the two together took the board to
+// 2 740 free bytes.
+TEST(Handshakes, ACallOverAKeptConnectionWaitsOnABoardThatTakesTurns) {
   Rig r(kHeltecV3);
   FakeUplink uplink;
   uplink.call(r.turn);  // the first call: a handshake, with no slot in one
   ASSERT_EQ(1, uplink.handshakesSeen);
+  ASSERT_TRUE(uplink.alive) << "the server kept it, so the next call is a reuse";
   r.startSlot1();
   ASSERT_EQ(0, r.turn.slotHandshaking());
+  g_handshakeLooks = 60;  // an ordinary handshake: 1 200 ms
+  const uint32_t began = g_millis;
+  uplink.call(r.turn);  // the second: no handshake of its own, and it still waits for the slot's
+  EXPECT_EQ(2, uplink.callsSeen);
+  EXPECT_EQ(1, uplink.handshakesSeen) << "the kept connection was reused";
+  EXPECT_EQ(1u, r.turn.stats().uplinkWaits) << "and it waited for the slot all the same";
+  EXPECT_EQ(0u, r.turn.stats().uplinkWentAnyway) << "an ordinary handshake ends inside the bound";
+  EXPECT_EQ(0, uplink.overlaps) << "so the call did not run inside the slot's handshake";
+  const uint32_t waited = g_millis - began;
+  EXPECT_GE(waited, mm::platform::kHandshakeLookMs);
+  EXPECT_LT(waited, mm::platform::kHandshakeWaitMs) << "waited " << waited << " ms";
+  EXPECT_EQ(-1, r.turn.slotHandshaking()) << "the slot's handshake had ended when the call went";
+}
+
+// ...and on a board that takes no turns it waits for nothing, as no call of a V4's ever has.
+TEST(Handshakes, ACallOverAKeptConnectionWaitsForNothingOnABoardWithPsram) {
+  Rig r;  // a Heltec V4
+  ASSERT_FALSE(r.turn.oneAtATime());
+  FakeUplink uplink;
+  uplink.call(r.turn);  // the first call: a handshake
+  ASSERT_EQ(1, uplink.handshakesSeen);
+  r.startSlot1();
+  ASSERT_EQ(SlotState::Connecting, r.state(0));
+  EXPECT_EQ(-1, r.turn.slotHandshaking()) << "no slot of a V4's takes the turn";
   g_handshakeLooks = 1000000;
   const uint32_t began = g_millis;
   uplink.call(r.turn);  // the second: the connection is kept, so no handshake and no wait
+  EXPECT_EQ(2, uplink.callsSeen);
   EXPECT_EQ(1, uplink.handshakesSeen);
-  EXPECT_EQ(began, g_millis) << "a reused connection must not wait a millisecond";
+  EXPECT_EQ(began, g_millis) << "a reused connection on a board with psram must not wait a ms";
   EXPECT_EQ(0u, r.turn.stats().uplinkWaits);
 }
 
@@ -1390,6 +1440,56 @@ TEST(Handshakes, ASlotDoesNotBeginAHandshakeWhileACallIsInFlight) {
   r.tick(kHeapRecheckMs);
   r.tick();
   EXPECT_EQ(SlotState::Connecting, r.state(0));
+}
+
+// Both directions of the bargain in one run, and **neither waits for ever** (task p1.31-95,
+// deliverable 2). A call asks while slot 1 is in its handshake and waits for it; the handshake
+// ends inside the bound and the call goes. From inside that same wait - which is the only moment
+// on a board where "while a call is in flight" exists, the loop task being the one that waits and
+// the one that asks - an observer pass runs and slot 2 asks: it is answered exactly as task 94
+// answered it, *waiting for the uplink's call to end*, and counted. Then the call returns and
+// slot 2 opens on its next look. Nothing here is a race; both ends are bounded, and that is what
+// the test says.
+//
+// The handshake is made to last six seconds so that the pass inside the wait falls past slot 2's
+// own five-second look (kHeapRecheckMs); a waiting slot that is not due looks at nothing, and the
+// moment this test is about would never happen. Six is still well inside the fifteen.
+TEST(Handshakes, ASlotThatAsksWhileACallIsInFlightAndACallThatAsksWhileASlotHandshakesBothEnd) {
+  Rig r(kHeltecV3);
+  r.settings.slot[1].preset = "meshmapper";
+  r.startSlot1();
+  ASSERT_EQ(0, r.turn.slotHandshaking()) << "slot 1 holds the turn while it is connecting";
+  ASSERT_EQ(SlotState::WaitingForHeap, r.state(1)) << "slot 2 waits for the other slot's handshake";
+
+  FakeUplink uplink;
+  g_handshakeLooks = 300;     // slot 1's handshake: 6 000 ms, past slot 2's look and inside the bound
+  g_restPass = &r.link;       // ...and an observer pass from inside the wait
+  const uint32_t began = g_millis;
+  uplink.call(r.turn);
+  g_restPass = nullptr;
+
+  // The call ended: it waited for slot 1 and then went, with the slot's handshake over.
+  const uint32_t waited = g_millis - began;
+  EXPECT_EQ(1u, r.turn.stats().uplinkWaits);
+  EXPECT_EQ(0u, r.turn.stats().uplinkWentAnyway);
+  EXPECT_GT(waited, kHeapRecheckMs) << "waited " << waited << " ms";
+  EXPECT_LT(waited, mm::platform::kHandshakeWaitMs) << "waited " << waited << " ms";
+  EXPECT_EQ(1, uplink.callsSeen);
+  EXPECT_EQ(0, uplink.overlaps);
+  EXPECT_EQ(SlotState::Connected, r.state(0)) << "the pass inside the wait took slot 1's event";
+
+  // And the slot that asked while the call was in flight was told to wait, and counted.
+  EXPECT_EQ(SlotState::WaitingForHeap, r.state(1));
+  EXPECT_STREQ("waiting for the uplink's call to end", r.link.view(1).lastError);
+  EXPECT_EQ(1u, r.turn.stats().slotsHeldBack);
+  EXPECT_EQ(0u, r.client[1].opens.size());
+
+  // Both ended: the call is over, and slot 2 opens at its next look.
+  EXPECT_FALSE(r.turn.callInFlight());
+  r.tick(kHeapRecheckMs);
+  r.tick();
+  EXPECT_EQ(SlotState::Connecting, r.state(1));
+  EXPECT_EQ(1u, r.client[1].opens.size());
 }
 
 // **A board with PSRAM waits for nothing it did not wait for before.** Its large mbedtls

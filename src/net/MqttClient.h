@@ -31,8 +31,10 @@
 //   its turn       a handshake is also where this client **takes the board's turn** on a board
 //                  without PSRAM (src/platform/Handshakes.h): taken in open(), released on this
 //                  client's own task at the event that ends the handshake, because the loop task
-//                  would only hear about that a pass later. While it is held, a call of the
-//                  uplink that has to open a connection waits for it - fifteen seconds at most.
+//                  would only hear about that a pass later. While it is held, **every** call of
+//                  the uplink waits for it - fifteen seconds at most, and then it goes anyway
+//                  (task p1.31-95; until that task only a call that had to open a connection
+//                  waited, and one over the kept connection could land inside this handshake).
 //   events         esp-mqtt reports on its own task; they are kept in a small ring under a
 //                  spinlock and handed to the state machine one per loop() pass, as a kind and
 //                  one short reason - a CONNACK code's meaning, an esp-tls error's name - and

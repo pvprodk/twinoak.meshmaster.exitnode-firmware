@@ -26,10 +26,28 @@ namespace {
 // A call is in flight from the top of `call()` to every one of its returns (task p1.32-94): a
 // slot does not begin a handshake underneath one. A guard rather than a line at each return,
 // because a return added later would otherwise leave the mark standing for ever.
+//
+// **And the call waits its turn here, whatever kind of call it is** (task p1.31-95). Task 94 made
+// only a call that had to *open* a connection wait, because only such a call makes a handshake of
+// its own - but a call over the kept connection still takes 6 000 to 9 000 bytes of internal heap
+// while it runs, and Risskov's log of 16 December has one of those inside a slot's handshake, on
+// the reconnect that took the board's heap to 2 740 bytes. So the wait is **one rule in one
+// place**: the top of every call, where the mark is made. The two waits task 94 put at the two
+// places a connection is opened are folded into this one; every return below is unchanged.
+//
+// The order of the two lines matters and is the only thing in this file that does: the mark goes
+// up *before* the wait, so that nothing of a slot's begins a handshake while this call is waiting
+// for one. It cannot deadlock - a slot that already holds the turn releases it on its own task at
+// the event that ends its handshake (src/net/MqttClient.cpp), not on the task that is waiting -
+// and it cannot wait for ever: `awaitSlot()` is bounded at `kHandshakeWaitMs` and then goes
+// anyway, because the uplink is never the one to lose.
 struct CallInFlight {
   platform::HandshakeTurn* turn;
   explicit CallInFlight(platform::HandshakeTurn* t) : turn(t) {
-    if (turn != nullptr) turn->callBegan();
+    if (turn != nullptr) {
+      turn->callBegan();  // first: no slot begins a handshake while this call waits for one
+      turn->awaitSlot();  // kHandshakeWaitMs at most, and then this call goes whatever the answer
+    }
   }
   ~CallInFlight() {
     if (turn != nullptr) turn->callEnded();
@@ -61,9 +79,9 @@ Attempt KeepAlive::call(Transport& t, Root root, uint32_t nowEpoch) {
   }
   if (!reuse) {
     t.close();  // nothing kept, or not the right thing: start from a client with no history
-    // A handshake, and on a board without PSRAM a turn to wait for: a broker slot that is in
-    // its own handshake has it, and this waits kHandshakeWaitMs for it at most (task p1.32-94).
-    if (turn_ != nullptr) turn_->awaitSlot();
+    // A handshake of this call's own. The turn it needs was waited for at the top of the call,
+    // where **every** call of the uplink waits for one (task p1.31-95, CallInFlight above), so
+    // there is nothing to wait for here.
     counters_.handshakes++;
     lastHandshook_ = true;
   }
@@ -77,7 +95,8 @@ Attempt KeepAlive::call(Transport& t, Root root, uint32_t nowEpoch) {
     counters_.reopened++;
     lastReopened_ = true;
     t.close();
-    if (turn_ != nullptr) turn_->awaitSlot();
+    // ...and this second handshake waits for nothing either: no slot can have begun one since the
+    // top of this call, because the call has been marked in flight through all of it (p1.31-95).
     counters_.handshakes++;
     lastHandshook_ = true;
     a = t.exchange(root);
