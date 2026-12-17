@@ -1,7 +1,9 @@
 // The server's answers, as structs that mirror MeshMaster.Contracts field for field.
 //
 //   HeartbeatReply(DateTime ServerTime, AgentBudget Budget, int PollIntervalS, bool JobsWaiting,
-//                  UpdateAsk? Update, SettingsReply? Settings)
+//                  UpdateAsk? Update, SettingsReply? Settings, ConsoleReply? Console)
+//   ConsoleReply(ConsoleAsk? Ask)
+//   ConsoleAsk(long Id, string Command)
 //   UpdateAsk(long Id, long ReleaseId, string Product, string Version, string Base,
 //             string ExpectedSha256, long Size)
 //   SettingsReply(bool Report, SettingsAsk? Ask)
@@ -67,6 +69,14 @@ struct UpdateAsk {
 constexpr int kMaxSettingsKeys = 48;             // keys in a report, and therefore in an ask
 constexpr size_t kMaxSettingKeyLen = 64;         // the console's own name for one
 constexpr size_t kMaxSettingValueLen = 192;      // a value as the console prints and takes it
+
+// And the bounds of what a board answers for the server, as meshmaster.dk's task p4.63-291 has
+// them (task p1.31-88; its `docs/dev/exit-node-console.md`). The server's numbers again, and here
+// for the same reason: a reader and a writer on this side need a buffer sized from them, not
+// because this library knows what a console is.
+constexpr int kMaxConsoleCommands = 24;         // rows of a board's own list
+constexpr size_t kMaxConsoleCommandLen = 32;    // one of them, as its console spells it
+constexpr size_t kMaxConsoleOutputLen = 8192;   // the most output one result may carry
 
 // **Where the keys of an ask are put**, which is the caller's RAM and never this library's
 // (task p1.25-77). The library allocates nothing, as it allocates nothing for a kept image: a
@@ -141,6 +151,34 @@ struct SettingsReply {
   SettingsAsk ask;
 };
 
+// The ask in a heartbeat's reply: a person on meshmaster.dk asked this exit node what its console
+// would print for one line (ConsoleAsk; task p1.31-88 and meshmaster.dk's task p4.63-291). It is
+// not a job - a job belongs to a repeater and this is about the exit node itself - so it arrives
+// in the reply to every heartbeat from the moment a person asked until the ask ends, and **the
+// same `id` twice is the same ask**, which a board runs once.
+//
+// `command` is one of the board's own `commands` (Envelopes.h, `HeartbeatConsole`), whole: the
+// server sends no text a person typed, and this end matches it against its own list and nothing
+// cleverer. A command longer than `kMaxConsoleCommandLen`, an empty one, and one carrying a
+// control character are **not of this shape**: the member is dropped and the rest of the reply is
+// still taken, exactly as a bad `update` or `settings` object is.
+//
+// **This library does nothing with any of it** but hand it to the consumer's provider
+// (AgentLoop.h, `IConsoleProvider`): what a command is, which commands there are and what one
+// prints lives on the other side of that seam.
+struct ConsoleAsk {
+  long long id = 0;
+  char command[kMaxConsoleCommandLen + 1] = {0};
+};
+
+// The `console` member of a heartbeat's reply (ConsoleReply): an ask, and nothing else. Absent
+// from every reply that carries none - which is nearly all of them - and from **every** reply to a
+// board that writes no `console` of its own.
+struct ConsoleReply {
+  bool hasAsk = false;
+  ConsoleAsk ask;
+};
+
 struct HeartbeatReply {
   char serverTime[40] = {0};   // as sent
   uint32_t serverTimeUnix = 0; // as parsed (Iso8601.h)
@@ -174,6 +212,20 @@ struct HeartbeatReply {
   bool hasSettings = false;
   bool settingsRefused = false;
   SettingsReply settings;
+
+  // The console, after the settings as the record has it (task p1.31-88): absent from every reply
+  // to a board that writes no `console` member of its own, which is every consumer that gives the
+  // loop no `IConsoleProvider`, and from every reply to one nobody has asked anything of.
+  //
+  // **A `console` object that is not of the shape above is dropped and the rest of the reply is
+  // still taken** - `hasConsole` false and `consoleRefused` true, which the loop logs - for the
+  // update's and the settings' own reason: refusing the reply whole would turn a member the server
+  // is free not to send into a failed heartbeat, a backoff, and in the end an exit node the page
+  // reads as offline. The ask comes again in the next reply, so the cost of dropping one is one
+  // interval.
+  bool hasConsole = false;
+  bool consoleRefused = false;
+  ConsoleReply console;
   // **Where the ask's keys go**, and the one field of this struct the *caller* fills: the loop
   // points it at the store its consumer gave it before the call, and the parser copies the keys
   // into it. nullptr - the default - is *this caller takes no ask*.

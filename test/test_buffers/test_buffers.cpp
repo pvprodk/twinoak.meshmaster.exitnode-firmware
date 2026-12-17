@@ -487,6 +487,55 @@ TEST(OneReplyBuffer, TheSettingsReportIsWrittenIntoTheSameBufferAndNothingKeepsA
          "after the call that read them";
 }
 
+// And the console's answer the same way (task p1.31-88): what a command printed is captured into
+// that one buffer and nowhere else, and the only RAM the console costs is the one result body it
+// keeps from the moment it is written until the server has taken it.
+TEST(OneReplyBuffer, TheConsoleCapturesIntoTheSameBufferAndKeepsOneBodyOfItsOwn) {
+  const std::string header = readFile(fs::path(PROJECT_DIR) / "src/console/Asked.h");
+  ASSERT_FALSE(header.empty());
+
+  // The capture is a buffer the board hands in and not one of this object's: an array here would
+  // be four kilobytes of a V3's heap beside a buffer of the same size that is free at that moment.
+  EXPECT_NE(header.find("char* capture = nullptr;"), std::string::npos);
+  EXPECT_EQ(header.find("char capture["), std::string::npos)
+      << "src/console/Asked.h captures into a buffer of its own again";
+
+  // And the one array it does hold is the result body, sized from the header's own figure rather
+  // than from a number written twice.
+  EXPECT_NE(header.find("char body_[kBodyCap]"), std::string::npos);
+  const std::regex decl(R"(char\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*([0-9]+)\s*\])");
+  std::vector<std::string> large;
+  for (std::sregex_iterator it(header.begin(), header.end(), decl), end; it != end; ++it) {
+    const std::size_t cap = std::stoul((*it)[2].str());
+    if (cap > 2048) large.push_back((*it)[1].str() + "[" + (*it)[2].str() + "]");
+  }
+  EXPECT_TRUE(large.empty()) << "a second large buffer is in src/console/Asked.h: "
+                             << (large.empty() ? std::string("-") : large[0]);
+
+  // src/main.cpp hands the shared buffer in, and holds no capture of its own.
+  const std::string main = readFile(fs::path(PROJECT_DIR) / "src/main.cpp");
+  ASSERT_FALSE(main.empty());
+  EXPECT_NE(main.find("consoleSeams.capture = mm::AgentClient::callScratch();"), std::string::npos);
+  EXPECT_EQ(main.find("char consoleCapture["), std::string::npos);
+
+  // What makes that safe: the capture lives for the length of `step()` and no call of the uplink
+  // is made inside it, so nothing reads a reply into those bytes while a report is in them.
+  const std::string asked = readFile(fs::path(PROJECT_DIR) / "src/console/Asked.cpp");
+  ASSERT_FALSE(asked.empty());
+  for (const char* call : {"postHeartbeat(", "claimJobs(", "fetchConfig(", "postObservations(",
+                           "postConsoleResult(", "callScratch("}) {
+    EXPECT_EQ(asked.find(call), std::string::npos)
+        << call << " is made from src/console/Asked.cpp, which runs while the capture is live";
+  }
+
+  // And the loop posts the provider's own bytes: it copies no result anywhere.
+  const std::string loop = readFile(fs::path(PROJECT_DIR) / "lib/agent-core/src/AgentLoop.cpp");
+  ASSERT_FALSE(loop.empty());
+  EXPECT_NE(loop.find("postConsoleResult(id, body, len, notFound, refused)"), std::string::npos);
+  EXPECT_EQ(loop.find("char consoleBody"), std::string::npos)
+      << "the loop keeps a console body of its own: the provider's bytes are the ones to post";
+}
+
 // What makes the sharing safe, said where a grep can hold it: nothing of the uplink runs on a
 // task of its own. The broker slots have tasks (src/net/MqttClient.h) and do not touch this
 // client; the agent's calls are all made from the Arduino loop task, one after another.

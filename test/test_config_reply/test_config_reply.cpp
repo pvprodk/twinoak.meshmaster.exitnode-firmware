@@ -18,6 +18,10 @@
 #error "FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
 #endif
 
+#ifndef AHEAD_FIXTURES_DIR
+#error "AHEAD_FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
+#endif
+
 namespace {
 
 std::string readOne(const std::string& dir, const char* name) {
@@ -28,6 +32,10 @@ std::string readOne(const std::string& dir, const char* name) {
 }
 
 std::string readFixture(const char* name) { return readOne(FIXTURES_DIR, name); }
+
+// A fixture of tests/fixtures/contracts-ahead/: written here from the task's own line while
+// meshmaster.dk has not landed its own, and compared byte for byte at the sync.
+std::string readWaitingFixture(const char* name) { return readOne(AHEAD_FIXTURES_DIR, name); }
 
 }  // namespace
 
@@ -444,6 +452,166 @@ TEST(SettingsReplyMember, WipeLeavesNoValueInTheStore) {
   EXPECT_EQ(nullptr, store.key(0));
   EXPECT_EQ(std::string::npos, std::string(store.text, sizeof store.text).find(kMarked))
       << "the value is still in the store's text after a wipe";
+}
+
+// ---------------------------------------------------------------------------------------------
+// `console`, the member of task p1.31-88. It reads like `settings`: an object the server may send
+// or not, carrying an ask or nothing at all, and one that is not of the shape is dropped with the
+// rest of the reply still taken.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// A reply built around the `console` member's own bytes, as replyAround() does for `settings`.
+std::string replyAroundConsole(const std::string& consoleMember) {
+  return std::string(
+             R"({"serverTime":"2026-09-23T14:00:01Z","budget":{"maxTransactionsPerMinute":2,)"
+             R"("minGapSeconds":20},"pollIntervalS":30,"jobsWaiting":true,"console":)") +
+         consoleMember + "}";
+}
+
+}  // namespace
+
+TEST(ConsoleReplyMember, TheWaitingFixtureReadsIntoTheStructFieldForField) {
+  const std::string json = readWaitingFixture("HeartbeatReplyConsole.json");
+  ASSERT_FALSE(json.empty())
+      << "tests/fixtures/contracts-ahead/HeartbeatReplyConsole.json is missing";
+
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  EXPECT_STREQ("2026-09-23T14:00:01Z", r.serverTime);
+  EXPECT_EQ(15, r.pollIntervalS)
+      << "the contract's own interval while an ask is out, which is what meshmaster.dk's copy of "
+         "this fixture carries";
+  EXPECT_TRUE(r.jobsWaiting) << "an ask is no reason to hold back the work that waits";
+  ASSERT_TRUE(r.hasConsole);
+  EXPECT_FALSE(r.consoleRefused);
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_EQ(31, r.console.ask.id);
+  EXPECT_STREQ("status", r.console.ask.command);
+}
+
+// The three waiting fixtures nest: the member's file is what sits under `console` in the reply's
+// file, and the ask's file is what sits under `ask` in the member's. The parser is held to the
+// files and not to a transcription of them.
+TEST(ConsoleReplyMember, TheNestedFixturesAreTheMemberAndItsAsk) {
+  const std::string member = withoutTheNewline(readWaitingFixture("ConsoleReply.json"));
+  const std::string ask = withoutTheNewline(readWaitingFixture("ConsoleAsk.json"));
+  ASSERT_FALSE(member.empty());
+  ASSERT_FALSE(ask.empty());
+  EXPECT_NE(std::string::npos, member.find(ask)) << "ConsoleReply.json nests ConsoleAsk.json";
+
+  const std::string reply = withoutTheNewline(readWaitingFixture("HeartbeatReplyConsole.json"));
+  EXPECT_NE(std::string::npos, reply.find(member))
+      << "HeartbeatReplyConsole.json nests ConsoleReply.json";
+
+  const std::string json = replyAroundConsole(member);
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_EQ(31, r.console.ask.id);
+  EXPECT_STREQ("status", r.console.ask.command);
+}
+
+TEST(ConsoleReplyMember, AReplyWithNoConsoleHasNone) {
+  const std::string json = readFixture("HeartbeatReply.json");
+  ASSERT_FALSE(json.empty());
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  EXPECT_FALSE(r.hasConsole);
+  EXPECT_FALSE(r.consoleRefused);
+  EXPECT_FALSE(r.console.hasAsk);
+}
+
+// The member with no ask in it: *I have nothing for you this time*, and the shape every heartbeat
+// of a board that writes the list gets back when no one is at the keyboard.
+TEST(ConsoleReplyMember, AMemberWithNoAskIsTheServerHavingNothing) {
+  const std::string json = replyAroundConsole("{}");
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasConsole);
+  EXPECT_FALSE(r.consoleRefused);
+  EXPECT_FALSE(r.console.hasAsk);
+  EXPECT_EQ(0, r.console.ask.id);
+  EXPECT_STREQ("", r.console.ask.command);
+}
+
+// A `console` that is not of the shape is **dropped with the reply still taken**, for the reason
+// every optional member is: a reply refused whole would be a heartbeat that failed, a backoff, and
+// in the end an exit node the server reads as offline over a member it is free not to send at all.
+// An unprintable or over-long command is of that kind on purpose: nothing that could not be shown
+// in a log line reaches one.
+TEST(ConsoleReplyMember, AConsoleThatIsNotOfTheShapeIsDroppedAndTheReplyIsStillTaken) {
+  const std::string tooLong(mm::kMaxConsoleCommandLen + 1, 'c');
+  const std::string kBad[] = {
+      R"({"ask":{"command":"status"}})",                 // the ask has no id
+      R"({"ask":{"id":"thirty-one","command":"status"}})",  // an id that is not a number
+      R"({"ask":{"id":31}})",                            // no command at all
+      R"({"ask":{"id":31,"command":7}})",                // a command that is not text
+      R"({"ask":{"id":31,"command":""}})",               // an empty command
+      R"({"ask":{"id":31,"command":")" + tooLong + R"("}})",  // one over the bound
+      R"({"ask":{"id":31,"command":"sta\tus"}})",        // a control character in it
+      R"({"ask":{"id":31,"command":"status\u0007"}})",   // and one at the end of it
+  };
+  for (const std::string& member : kBad) {
+    const std::string json = replyAroundConsole(member);
+    mm::HeartbeatReply r;
+    char err[128] = {0};
+    ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err))
+        << err << " for " << member;
+    EXPECT_FALSE(r.hasConsole) << member;
+    EXPECT_TRUE(r.consoleRefused) << member;
+    EXPECT_FALSE(r.console.hasAsk) << member;
+    EXPECT_EQ(30, r.pollIntervalS) << "the rest of the reply is still taken: " << member;
+  }
+}
+
+// The bound itself is a command the server may send: the longest one of the contract reads whole.
+TEST(ConsoleReplyMember, ACommandOfExactlyTheBoundIsTaken) {
+  const std::string longest(mm::kMaxConsoleCommandLen, 'c');
+  const std::string json = replyAroundConsole(R"({"ask":{"id":31,"command":")" + longest + R"("}})");
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasConsole);
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_EQ(longest, std::string(r.console.ask.command));
+}
+
+// A member a newer server adds inside the ask is skipped, as every unknown member is.
+TEST(ConsoleReplyMember, AnUnknownMemberInsideTheAskIsSkipped) {
+  const std::string json =
+      replyAroundConsole(R"({"ask":{"id":31,"command":"status","by":"someone"},"note":"later"})");
+  mm::HeartbeatReply r;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json.data(), json.size(), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasConsole);
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_EQ(31, r.console.ask.id);
+  EXPECT_STREQ("status", r.console.ask.command);
+}
+
+// `console` and `settings` are read side by side: a reply may carry both, and neither takes the
+// other's place.
+TEST(ConsoleReplyMember, AReplyMayCarryBothAConsoleAndASettings) {
+  const char* const json =
+      R"({"serverTime":"2026-09-23T14:00:01Z","budget":{"maxTransactionsPerMinute":2,)"
+      R"("minGapSeconds":20},"pollIntervalS":30,"jobsWaiting":true,)"
+      R"("settings":{"report":true},"console":{"ask":{"id":31,"command":"mesh"}}})";
+  mm::SettingsAskKeys store;
+  mm::HeartbeatReply r;
+  r.settingsStore = &store;
+  char err[128] = {0};
+  ASSERT_TRUE(mm::parseHeartbeatReply(json, std::strlen(json), r, err, sizeof err)) << err;
+  ASSERT_TRUE(r.hasSettings);
+  EXPECT_TRUE(r.settings.report);
+  ASSERT_TRUE(r.hasConsole);
+  ASSERT_TRUE(r.console.hasAsk);
+  EXPECT_STREQ("mesh", r.console.ask.command);
 }
 
 TEST(AgentConfig, TheConfigAnswerOfApiSection3ReadsIntoTheStruct) {

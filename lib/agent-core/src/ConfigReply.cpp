@@ -234,6 +234,49 @@ bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char
       }
     }
   }
+  // The console, last of all (task p1.31-88; meshmaster.dk's task p4.63-291): one ask, or nothing.
+  // As with the two above, an object that is not of the shape is **dropped with the reply still
+  // taken** - a member the server is free not to send must never be a heartbeat that failed - and
+  // the ask comes again in the next reply.
+  //
+  // What *of the shape* means here is the whole of this end's reading: an `id`, and a command that
+  // is one line of text, not empty, within the bound and with no control character in it. A board
+  // matches it against its own list and nothing cleverer, and a line nobody could have offered is
+  // refused there - but a command that could not even be logged or printed is refused here, before
+  // it reaches a provider at all.
+  JsonObjectConst c = obj["console"];
+  if (!c.isNull()) {
+    JsonObjectConst a = c["ask"];
+    if (a.isNull()) {
+      // The member with no ask in it: the server does not send one, and a board has nothing to do
+      // with it. Taken, and `hasAsk` false.
+      r.hasConsole = true;
+    } else {
+      JsonVariantConst id = a["id"];
+      const char* command = a["command"];
+      if (!id.is<long long>() || command == nullptr) {
+        r.consoleRefused = true;
+      } else {
+        const size_t len = std::strlen(command);
+        bool printable = len > 0 && len <= kMaxConsoleCommandLen;
+        for (size_t i = 0; printable && i < len; i++) {
+          if (static_cast<unsigned char>(command[i]) < 0x20 || static_cast<unsigned char>(command[i]) == 0x7F) {
+            printable = false;
+          }
+        }
+        if (!printable) {
+          r.consoleRefused = true;
+        } else {
+          ConsoleReply reply;
+          reply.hasAsk = true;
+          reply.ask.id = id.as<long long>();
+          std::snprintf(reply.ask.command, sizeof reply.ask.command, "%s", command);
+          r.hasConsole = true;
+          r.console = reply;
+        }
+      }
+    }
+  }
   out = r;
   return true;
 }

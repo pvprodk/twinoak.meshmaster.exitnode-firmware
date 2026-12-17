@@ -33,7 +33,36 @@ disagree.
 
 ## v0.7.15
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.15** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.14 did. One interface is **new and
+additive** (`mm::IConsoleProvider`, below) and `IUplink` has a **new method with
+a body** (`postConsoleResult`): a consumer that never calls the setter compiles,
+overrides nothing new and sends exactly the heartbeat it sent before.
+
+And **one new seam, additive** (task p1.31-88):
+
+- **`mm::IConsoleProvider`, with `AgentLoop::setConsoleProvider(IConsoleProvider*)`**
+  — the heartbeat's new `console` member (a list of the console lines your unit
+  will print for the server), the `console` member of its reply (an ask: an `id`
+  and one of those lines) and a result posted on a route of its own. Four new
+  constants (`mm::kMaxConsoleCommands` 24, `mm::kMaxConsoleCommandLen` 32,
+  `mm::kMaxConsoleOutputLen` 8 192), two new structs (`mm::HeartbeatConsole`,
+  `mm::ConsoleResult`), two more on the reply (`mm::ConsoleReply`,
+  `mm::ConsoleAsk`) and one new writer, `mm::writeConsoleResult`. **A consumer
+  that never calls the setter sends the heartbeat it sent before, byte for byte**
+  (`test/test_envelopes`), and is never asked anything: the server's own rule is
+  that an exit node writing no member is not asked. `docs/library.md` §6.7 is the
+  whole of it; the output's bytes are yours to capture and yours to keep until the
+  server has taken them, and the library writes neither.
+- **`IUplink::postConsoleResult(askId, body, len, notFound, refused)`** is new and
+  **has a body** that answers *the call did not go through*, as `postUpdateResult`
+  and the settings' two do: a consumer that implements no console never has it
+  called, and one that does overrides it with
+  `POST /agent/v1/console/{id}/result`. 200 is taken, 404 is an ask the server
+  does not know, 400 one it will not store, and each of the three ends the
+  posting.
 
 ## v0.7.14
 

@@ -11,13 +11,14 @@
 // `POST /agent/v1/jobs/{id}/extend` and `POST /agent/v1/jobs/{id}/progress`, for a job that runs
 // past its lease and wants to say so. Nothing on the Heltec calls them yet.
 //
-// **Three calls have a body here and are not pure interface**: `postUpdateResult`, the result of
-// an update the server asked for (task p1.15-61), and `postSettingsReport` and
-// `postSettingsResult`, the two things a consumer whose settings may be set from the server sends
-// back (task p1.25-77). A consumer that has neither provider implements none of the three,
-// compiles unchanged and is never asked - the loop makes each call only for a consumer that gave
-// it the provider it belongs to. It is the one way to add a call to this seam without breaking
-// every tree that pins it (docs/library.md §10).
+// **Four calls have a body here and are not pure interface**: `postUpdateResult`, the result of
+// an update the server asked for (task p1.15-61), `postSettingsReport` and `postSettingsResult`,
+// the two things a consumer whose settings may be set from the server sends back (task p1.25-77),
+// and `postConsoleResult`, what a board's console printed for a line the server asked for (task
+// p1.31-88). A consumer that has none of those providers implements none of the four, compiles
+// unchanged and is never asked - the loop makes each call only for a consumer that gave it the
+// provider it belongs to. It is the one way to add a call to this seam without breaking every tree
+// that pins it (docs/library.md §10).
 
 #pragma once
 
@@ -196,6 +197,27 @@ class IUplink {
     (void)body;
     (void)len;
     notFound = false;
+    return false;
+  }
+
+  // POST /agent/v1/console/{id}/result (task p1.31-88): what this board's console printed for the
+  // one line the server asked for, as `writeConsoleResult` wrote it. True when the server answered
+  // 200, which also means the ask has ended.
+  //
+  // **Two answers stop the posting and neither is a failure**: `notFound` is the one 404 - the ask
+  // is gone, or is not this exit node's - and `refused` is the 400, a field over its bound, named,
+  // with nothing stored. Posting the same bytes again would earn the same 400, which is why the
+  // provider hears it. Anything else is false twice and the result waits for the next heartbeat's
+  // turn.
+  //
+  // **Defaulted on purpose**, as the three above are: a consumer with no `IConsoleProvider` is
+  // never asked to make this call, so it need not implement it and its tree compiles unchanged.
+  virtual bool postConsoleResult(long long askId, const char* body, size_t len, bool& notFound, bool& refused) {
+    (void)askId;
+    (void)body;
+    (void)len;
+    notFound = false;
+    refused = false;
     return false;
   }
 

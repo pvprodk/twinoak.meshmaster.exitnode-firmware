@@ -679,6 +679,20 @@ the .NET agent sends it, so *The agent's log* on the job's page reads line by
 line. A log that fills its kilobyte keeps the end and drops whole entries off
 the front.
 
+And the page can **ask the board what its console would print**. A fixed list of
+twelve lines that only print — `status`, `mesh`, `server`, `jobs`, `sessions`,
+`errors`, `reboots`, `dump`, `update`, `get`, `get mqtt.status` — and `reboot`,
+offered by the board itself in its heartbeat, so the page can ask for one of those
+and nothing else: there is no free text, nothing is parsed from the server, and
+nothing that sets, erases, fetches or switches can be asked for. The answer is the
+bytes this port would have printed for that line, up to four kilobytes of them
+(`dump` sends the newest whole lines and says it was cut), run from the loop and
+never while a job is on the air, and it is on the page within a poll interval.
+`reboot` is answered before it is done, and `reboots` afterwards says *asked for
+from MeshMaster*. Two lines of the log say what was asked and what it came to, and
+never a byte of what was printed
+([`docs/console.md`](docs/console.md#asked-from-meshmaster)).
+
 What the page will *not* show is anything the mesh said: a message is counted
 under `overheard` and dropped unread. The console's **`tx`** is the other half
 of it — it counts one packet per transaction and nothing else, so `jobs` and

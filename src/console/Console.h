@@ -69,6 +69,12 @@ class Console {
   void begin(Stream& io, SettingsStore& settings, const ConsoleHost& host);
   void loop();
 
+  // What `get` with no key prints, into whatever is given (agent/TextOut.h). Public since task
+  // p1.31-88, because the `get` row of what this board answers for MeshMaster
+  // (src/console/Asked.h) is this same report into a capture: the bytes a person reads at the port
+  // and the bytes the server is sent are one function's.
+  void printEverySetting(TextOut& out);
+
  private:
   void takeChar(char c);
   void runLine();

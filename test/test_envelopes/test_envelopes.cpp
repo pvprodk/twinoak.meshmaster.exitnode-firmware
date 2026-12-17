@@ -40,6 +40,9 @@
 #ifndef FIXTURES_DIR
 #error "FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
 #endif
+#ifndef AHEAD_FIXTURES_DIR
+#error "AHEAD_FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
+#endif
 
 namespace {
 
@@ -53,6 +56,12 @@ std::string readOne(const std::string& dir, const char* name) {
 }
 
 std::string readFixture(const char* name) { return readOne(FIXTURES_DIR, name); }
+
+// And the fixtures that wait (tests/fixtures/contracts-ahead/, docs/library.md §9.1): an envelope
+// meshmaster.dk has not put on its master yet, written here from the line the task carries. The
+// console's six are there (task p1.31-88); when the sync brings them the two must be the same bytes
+// and these calls become `readFixture` (this pile's FOLLOWUPS.md).
+std::string readWaitingFixture(const char* name) { return readOne(AHEAD_FIXTURES_DIR, name); }
 
 // The fourteen types of API §3, in the order MeshMaster.Contracts' JobTypes.All gives them -
 // which is the order the fixture carries. Since task 05 that is the firmware's own list,
@@ -1275,6 +1284,184 @@ TEST(SettingsResultBytes, TheTwoRealShapesLeaveOutWhatTheyDoNotCarry) {
   refused.reason = "error | warn | info | debug";
   EXPECT_EQ("{\"outcome\":\"refused\",\"key\":\"log.level\",\"reason\":\"error | warn | info | debug\"}",
             resultJson(refused));
+}
+
+// ---- the console (task p1.31-88) -------------------------------------------------------------
+//
+// What this board answers when MeshMaster asks what its console would print. The fixtures wait in
+// `tests/fixtures/contracts-ahead/` - meshmaster.dk's task p4.63-291 had not run when this one did
+// - and are the lines that task carries word for word.
+
+// The member's own line: the list of commands, as the board's console spells them and in the order
+// to offer them.
+TEST(Console, TheSameInputMakesTheWaitingFixtureByteForByte) {
+  std::string fixture = readWaitingFixture("AgentHeartbeatConsole.json");
+  ASSERT_FALSE(fixture.empty()) << "tests/fixtures/contracts-ahead/AgentHeartbeatConsole.json is missing";
+  // The same one type ahead as every other heartbeat here: the waiting file was written from the
+  // copied `AgentHeartbeat.json`, whose `jobTypes` is meshmaster.dk's thirteen.
+  {
+    const std::string last = "\"reboot\"]";
+    const size_t at = fixture.find(last);
+    ASSERT_NE(at, std::string::npos);
+    fixture = fixture.replace(at, last.size(), "\"reboot\",\"route.flood\"]");
+  }
+  const std::string member = readWaitingFixture("HeartbeatConsole.json");
+  ASSERT_FALSE(member.empty());
+
+  const char* const commands[] = {"status",  "mesh",   "server", "jobs", "sessions",        "errors",
+                                  "reboots", "dump",   "update", "get",  "get mqtt.status", "reboot"};
+  mm::HeartbeatConsole console;
+  console.commands = commands;
+  console.commandCount = static_cast<int>(sizeof commands / sizeof commands[0]);
+
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.hasNextCheckInS = true;
+  hb.nextCheckInS = 3600;
+  hb.hasMaxTransactionsThisWake = true;
+  hb.maxTransactionsThisWake = 12;
+  hb.console = &console;
+
+  EXPECT_EQ(fixture, heartbeatJson(hb));
+  EXPECT_NE(std::string::npos, fixture.find(member)) << "the heartbeat does not hold HeartbeatConsole.json";
+}
+
+// The one that matters for every consumer whose console is its cable's - every one that gives the
+// loop no provider: **no provider, no member, and the body does not move by a byte**. It is also
+// what makes a board safe from being asked at all: the server never asks one that writes no member.
+TEST(Console, AnAgentWithNoConsoleWritesTheHeartbeatItWroteBefore) {
+  const std::string noWake = heartbeatFixture("AgentHeartbeatNoWake.json");
+  ASSERT_FALSE(noWake.empty());
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  const mm::Heartbeat hb = theFixturesSample(errors, 1);
+  EXPECT_EQ(nullptr, hb.console) << "the default is to carry no console";
+  const std::string json = heartbeatJson(hb);
+  EXPECT_EQ(noWake, json);
+  EXPECT_EQ(std::string::npos, json.find("console"));
+}
+
+// The member is the heartbeat's **last**, after the settings: a board that is an observer with a
+// scope, an update in hand, settings of its own and a console it answers for writes all five, in
+// the record's order.
+TEST(Console, TheMemberIsTheLastOfTheHeartbeat) {
+  mm::HeartbeatFlood flood;
+  flood.scope = "dk";
+  mm::HeartbeatUpdate update;
+  update.table = "two";
+  mm::HeartbeatSettings settings;
+  settings.revision = "7";
+  const char* const commands[] = {"status"};
+  mm::HeartbeatConsole console;
+  console.commands = commands;
+  console.commandCount = 1;
+
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.flood = &flood;
+  hb.update = &update;
+  hb.settings = &settings;
+  hb.console = &console;
+  const std::string json = heartbeatJson(hb);
+  const size_t atUpdate = json.find("\"update\"");
+  const size_t atSettings = json.find("\"settings\"");
+  const size_t atConsole = json.find("\"console\"");
+  ASSERT_NE(std::string::npos, atUpdate);
+  ASSERT_NE(std::string::npos, atSettings);
+  ASSERT_NE(std::string::npos, atConsole);
+  EXPECT_LT(atUpdate, atSettings);
+  EXPECT_LT(atSettings, atConsole);
+  EXPECT_EQ(json.size() - 1, json.rfind('}'));
+  EXPECT_NE(std::string::npos, json.find("\"console\":{\"commands\":[\"status\"]}}"));
+}
+
+// A provider with nothing to offer writes an empty array and not an absent member, as an empty
+// `jobTypes` does: the record's list is not nullable.
+TEST(Console, AProviderWithNoCommandsWritesAnEmptyArray) {
+  mm::HeartbeatConsole console;
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.console = &console;
+  EXPECT_NE(std::string::npos, heartbeatJson(hb).find("\"console\":{\"commands\":[]}}"));
+}
+
+namespace {
+
+std::string consoleResultJson(const mm::ConsoleResult& result, size_t cap = 4096) {
+  std::vector<char> out(cap, '\0');
+  const size_t n = mm::writeConsoleResult(result, out.data(), out.size());
+  return n == 0 ? std::string() : std::string(out.data(), n);
+}
+
+}  // namespace
+
+// The result, byte for byte, from the sample the waiting fixture was written from: two lines of a
+// `status`, with the line endings the port would have printed.
+TEST(ConsoleResultBytes, TheSameInputMakesTheWaitingFixtureByteForByte) {
+  const std::string fixture = readWaitingFixture("ConsoleResult.json");
+  ASSERT_FALSE(fixture.empty()) << "tests/fixtures/contracts-ahead/ConsoleResult.json is missing";
+  const char output[] = "firmware  0.7.14\r\nboard     heltec_v3\r\n";
+  mm::ConsoleResult result;
+  result.at = 1797442812u;  // 2026-12-16T17:40:12Z
+  result.output = output;
+  result.outputLen = sizeof output - 1;
+  result.cut = false;
+  EXPECT_EQ(fixture, consoleResultJson(result));
+}
+
+// Every member is written, as the record's three non-nullable members are: an empty output is `""`
+// and not an absent member, and `cut` is written whichever it is.
+TEST(ConsoleResultBytes, EveryMemberIsWrittenWhateverItIs) {
+  mm::ConsoleResult empty;
+  empty.at = 1797442812u;
+  EXPECT_EQ("{\"at\":\"2026-12-16T17:40:12Z\",\"output\":\"\",\"cut\":false}", consoleResultJson(empty));
+
+  const char output[] = "dump\r\n";
+  mm::ConsoleResult cut;
+  cut.at = 1797442812u;
+  cut.output = output;
+  cut.outputLen = sizeof output - 1;
+  cut.cut = true;
+  EXPECT_EQ("{\"at\":\"2026-12-16T17:40:12Z\",\"output\":\"dump\\r\\n\",\"cut\":true}", consoleResultJson(cut));
+}
+
+// Output is bounded by its length and not by a NUL: a report is lines, and a caller that sends the
+// first of a longer capture hands in the length it is sending.
+TEST(ConsoleResultBytes, TheOutputIsBoundedByItsLengthAndNotByATerminator) {
+  const char output[] = "keep this\r\nand not this\r\n";
+  mm::ConsoleResult result;
+  result.at = 1797442812u;
+  result.output = output;
+  result.outputLen = 11;  // "keep this\r\n"
+  EXPECT_EQ("{\"at\":\"2026-12-16T17:40:12Z\",\"output\":\"keep this\\r\\n\",\"cut\":false}",
+            consoleResultJson(result));
+}
+
+// A report is whatever this firmware printed and goes through the one escaping rule it has, as a
+// repeater's name does: it is shown on a page and must never break the body. The contract's ceiling
+// is 8 192 bytes of output and a body that will not fit is 0, which is what tells a board to send
+// less of it and say `cut`.
+TEST(ConsoleResultBytes, TheOutputIsEscapedAndABodyThatWillNotFitIsZero) {
+  const char output[] = "he typed \"x\" \\ and a tab\t";
+  mm::ConsoleResult result;
+  result.at = 1797442812u;
+  result.output = output;
+  result.outputLen = sizeof output - 1;
+  EXPECT_NE(std::string::npos,
+            consoleResultJson(result).find("\"output\":\"he typed \\\"x\\\" \\\\ and a tab\\t\""));
+
+  mm::ConsoleResult nothing;
+  nothing.at = 1797442812u;
+  const size_t structure = consoleResultJson(nothing).size();
+
+  const std::string ceiling(mm::kMaxConsoleOutputLen, 'x');
+  mm::ConsoleResult largest;
+  largest.at = 1797442812u;
+  largest.output = ceiling.c_str();
+  largest.outputLen = ceiling.size();
+  EXPECT_EQ(mm::kMaxConsoleOutputLen + structure, consoleResultJson(largest, 16384).size())
+      << "the structure around the contract's largest output is " << structure << " bytes";
+  EXPECT_EQ("", consoleResultJson(largest, mm::kMaxConsoleOutputLen))
+      << "a body that will not fit is 0, which is what tells a board to send less of it";
 }
 
 // A reason is whatever the provider wrote and goes through the one escaping rule this firmware

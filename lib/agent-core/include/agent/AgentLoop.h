@@ -68,6 +68,14 @@
 // library knows nothing of slots, releases, signatures or trials, and a consumer that gives no
 // provider sends the heartbeat it sent before, byte for byte, reads no ask and makes no call.
 //
+// **The console, since task p1.31-88.** One more optional member of the heartbeat and one more
+// call: a consumer that can be asked what its console would print gives the loop an
+// `IConsoleProvider`, the loop writes the list of lines the provider offers, hands it the ask a
+// reply carried, and posts its result to `POST /agent/v1/console/{id}/result` at every heartbeat's
+// turn until it is taken, not found or refused. This library knows nothing of commands, reports or
+// output, and a consumer that gives no provider sends the heartbeat it sent before, byte for byte,
+// reads no ask and makes no call. **It is not a console**: no text a person typed reaches a board.
+//
 // **Two ways to be driven, since task p1.5-18.** Everything above is `loop()`, called for ever
 // from the Arduino loop with the link up: that is the Heltec, and nothing of it changed. A device
 // that sleeps - the Walter of a repeater-v2 unit, on a battery and a panel, attaching to LTE a
@@ -507,6 +515,60 @@ class ISettingsProvider {
   ~ISettingsProvider() {}
 };
 
+// Where the heartbeat's `console` member comes from, where the ask in a reply goes, and whose
+// result is posted (task p1.31-88; meshmaster.dk's D-59 and its task p4.63-291). Like the
+// observer, the update and the settings above, **this library does not know what a console is** -
+// not a command, not a report, not a line of output - and it is not going to: a consumer that can
+// be asked what its console would print gives the loop one of these, and the loop carries three
+// things between it and the server and decides none of them.
+//
+// A consumer that has none gives the loop nothing, and then there is no `console` member in the
+// heartbeat, no ask is read and the result's route is never called: **its heartbeat is byte for
+// byte the heartbeat it sent before**, and the server's own rule - a board that writes no member is
+// never asked - is what makes that safe. On this firmware the provider is `src/console/Asked.h`,
+// over a fixed table of lines that only print.
+//
+// **Nothing of this is a console.** No text a person typed reaches a board: the server may ask for
+// one of the lines the board itself listed, whole, and for nothing else.
+//
+// **The console's turn is `loop()`'s** (`doConsoleResult`). A device that sleeps has no cable and
+// nobody at it, so `wake()` has no console step and a sleeping consumer gives no provider.
+class IConsoleProvider {
+ public:
+  // Fill `out` for the heartbeat about to go, and return true; false leaves the member out, which
+  // is how a provider says *this board's console is its cable's* - and such an exit node is never
+  // asked. `out` is the loop's and is fresh at every call; the array and the strings it is given
+  // are the provider's and must stay valid until the heartbeat has been posted - the loop copies
+  // nothing, as it copies nothing of HeartbeatIdentity.
+  virtual bool describeConsole(HeartbeatConsole& out) = 0;
+
+  // The `console` ask of a reply, as it came. The loop hands over every one it reads, including
+  // the same `id` again: **what is new is the provider's to decide**, because only it knows what it
+  // has in hand. Called from inside the heartbeat, which on some consumers happens inside a job
+  // (`heartbeatIfOverdue`), so a provider that runs a report - or restarts the board - does its
+  // work from its own loop and not here.
+  virtual void onConsoleAsk(const ConsoleAsk& ask) = 0;
+
+  // A result waiting to go: its `id`, and the bytes `mm::writeConsoleResult` made. False when none
+  // waits, which is the usual answer. The bytes are the provider's and must stay valid until
+  // `onConsoleResultPosted` has been called.
+  //
+  // **The provider writes them, as an update's provider does** (`IUpdateProvider::resultToPost`),
+  // and for the same reason: only it knows how much of a report it may send. A board whose output
+  // does not fit the body it has sends less of it and says `cut`, which is a decision this library
+  // would have to make for it otherwise.
+  virtual bool resultToPost(long long& id, const char*& body, size_t& len) = 0;
+
+  // What that post came to: `taken` for the 200 - which also means the ask has ended - `notFound`
+  // for the one 404 and `refused` for the 400 a field over its bound earns. All three mean the
+  // result stops being posted; none of them means it was kept. False three times is a post that did
+  // not go through, and the result waits for the next heartbeat's turn.
+  virtual void onConsoleResultPosted(long long id, bool taken, bool notFound, bool refused) = 0;
+
+ protected:
+  ~IConsoleProvider() {}
+};
+
 class AgentLoop {
  public:
   using Counters = AgentCounters;
@@ -551,6 +613,15 @@ class AgentLoop {
     settingsBody_ = body;
     settingsBodyLen_ = bodyLen;
   }
+
+  // The console in the heartbeat, the ask in its reply, and the result posted, for a consumer that
+  // can be asked what its console would print (IConsoleProvider above; task p1.31-88). Optional and
+  // additive: nullptr - the default - is a consumer whose console is its cable's, and its heartbeat
+  // does not change by a byte. May be set and unset at any time.
+  //
+  // The RAM is the provider's, as an update provider's result body is: this library allocates
+  // nothing and holds no buffer for a console.
+  void setConsoleProvider(IConsoleProvider* provider) { consoleProvider_ = provider; }
 
   void loop();
 
@@ -709,6 +780,9 @@ class AgentLoop {
   // Each returns true when the provider offered that thing, whatever came of the post.
   bool doSettingsResult();
   bool doSettingsReport();
+  // The one result of a console ask, at every heartbeat's turn until the server takes it, cannot
+  // find it or will not store it (task p1.31-88). `loop()`'s step; a wake has none.
+  void doConsoleResult();
   // One observation batch, bounded by what a wake may still post (the ledger's `bytesLeft`): a
   // batch that will not fit is shortened until it does, and `loop()`, whose ledger has no
   // bounds, sends the batch it always sent.
@@ -810,6 +884,12 @@ class AgentLoop {
   // say, which is the usual answer. A member and not a return value because `doSettings()` is
   // also `loop()`'s step, which has no report to fill.
   StepOutcome settingsOutcome_ = StepOutcome::Skipped;
+
+  // The console (task p1.31-88). The provider's, and the member of one heartbeat - which outlives
+  // buildHeartbeat() as the four above do. The result's bytes are the provider's own.
+  IConsoleProvider* consoleProvider_ = nullptr;  // nullptr: no `console` member, no ask, no post
+  HeartbeatConsole console_;
+  bool consoleDue_ = false;      // a heartbeat was answered: the result, if one waits, goes next
 
   ObservationRing ring_;
   Counters counters_;

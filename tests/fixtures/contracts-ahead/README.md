@@ -1,8 +1,10 @@
 # The fixtures that wait
 
-**One waits today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Seven wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
-p4.58-282 carries word for word. Everything else this side needs is in the
+p4.58-282 carries word for word; and the console's six of task p1.31-88, written
+from the contract text that repository's task p4.63-291 carries in the same
+words — that pile had not run when this one did. Everything else this side needs is in the
 copied tree ([`tests/fixtures/contracts/`](../contracts/README.md)), which is
 the contract. Ten have waited here and all ten came across the same bytes as the
 lines that had waited — the neighbours result of task p1.15-56 and the update's five of
@@ -17,6 +19,17 @@ twinoak/meshmaster.dk has not put on its `master` at the time the task that need
 it ran, written here **from the line the task carries** so that this side can be
 built and tested against the same bytes. The two repositories' piles run at the
 same time, and neither waits for the other.
+
+**The console's six were compared on 17 December, before any release.** meshmaster.dk's pile
+4.63 landed that day (`df4ae5d`, its task p4.63-291) while task p1.31-88 waited for the release's
+own pull request, and the six copied files were read from its `master` and compared with the six
+here. **Five are the same bytes.** `HeartbeatReplyConsole.json` was not: it had been written in
+`HeartbeatReplySettings.json`'s shape, which carries `pollIntervalS` 30, where the contract's own
+sentence - *while an ask is out the reply's `pollIntervalS` is 15* - and the copied file both say
+15. The waiting file and the two tests that hold it were corrected to the copied bytes, so all six
+now agree. The sync itself is still the next pile's (`tasks/phase-1.31/FOLLOWUPS.md`): bringing the
+set across also brings task p1.29-86's `RouteFloodPayload.json` and a second flood sample, which are
+that task's to point at the copied tree.
 
 `tools/sync-fixtures.ps1` does not touch this directory and
 [`MANIFEST.txt`](../contracts/MANIFEST.txt) does not list it. The copied tree is
@@ -34,6 +47,12 @@ first item of the pile's `FOLLOWUPS.md`.
 | File | Written for | From meshmaster.dk's |
 |---|---|---|
 | `RouteFloodPayload.json` | task p1.29-86, the `route.flood` job type | task p4.58-282 |
+| `HeartbeatConsole.json` | task p1.31-88, the heartbeat's `console` member | task p4.63-291 |
+| `AgentHeartbeatConsole.json` | the same, **nesting** `HeartbeatConsole.json`: `AgentHeartbeat.json` with the member appended, as the update's and the settings' pairs are | task p4.63-291 |
+| `ConsoleReply.json` | task p1.31-88, the `console` member of a heartbeat's reply, **nesting** `ConsoleAsk.json` | task p4.63-291 |
+| `ConsoleAsk.json` | the ask itself: an id and one of the board's own lines | task p4.63-291 |
+| `HeartbeatReplyConsole.json` | the whole reply, **nesting** `ConsoleReply.json`; written in `HeartbeatReplySettings.json`'s own shape with `console` in place of `settings`, and `pollIntervalS` 15, which is the contract's interval while an ask is out | task p4.63-291 |
+| `ConsoleResult.json` | task p1.31-88, the one result: `POST /agent/v1/console/{id}/result` | task p4.63-291 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and

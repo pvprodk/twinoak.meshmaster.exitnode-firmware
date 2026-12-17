@@ -251,6 +251,23 @@ size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap) {
     }
     w.endObject();
   }
+  // The console, last of all (task p1.31-88): nothing at all for a consumer that gave the loop no
+  // console provider, and then the heartbeat is byte for byte what it was. `commands` is always
+  // written - it is the record's non-nullable list - so a provider with nothing to offer carries
+  // an empty array and not an absent member, which is what an empty `jobTypes` is too.
+  if (hb.console != nullptr) {
+    const HeartbeatConsole& c = *hb.console;
+    w.key("console");
+    w.beginObject();
+    w.key("commands");
+    w.beginArray();
+    for (int i = 0; i < c.commandCount && c.commands != nullptr; i++) {
+      w.comma();
+      w.string(c.commands[i] == nullptr ? "" : c.commands[i]);
+    }
+    w.endArray();
+    w.endObject();
+  }
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }
@@ -348,6 +365,23 @@ size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap) 
     w.key("reason");
     w.string(result.reason);
   }
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeConsoleResult(const ConsoleResult& result, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("at");
+  writeTime(w, result.at);
+  // The output as the port would have printed it, through the one escaping rule this writer has:
+  // console output is lines, so `\r` and `\n` are the bytes that are escaped most, and anything a
+  // report could carry that is not well-formed UTF-8 becomes U+FFFD here rather than reaching a
+  // document System.Text.Json would refuse. Written by length, because output is not a C string.
+  w.key("output");
+  w.string(result.output, result.outputLen);
+  w.key("cut");
+  w.boolean(result.cut);
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }
