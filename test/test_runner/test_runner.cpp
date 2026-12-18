@@ -302,6 +302,17 @@ class RunnerTest : public ::testing::Test {
   // in as before. No result record of any type carries a member of that name, so the top-level one
   // is the only one there is to find.
   std::string loginOf(const std::string& body) const { return memberOf(body, "login"); }
+  // **The way back the job told, as the envelope's own members** (task p1.34-99): `pathHome`, the
+  // hops in the order travelled, and `pathHomeFrom`, which of the three the hops came from - or ""
+  // for a job that told no way back at all, which is what `memberOf` gives for an absent member.
+  // Neither name appears in any result record: a discover's `path` record carries `home`, and that
+  // is a different member of a different envelope.
+  std::string pathHomeOf(const std::string& body) const { return memberOf(body, "pathHome"); }
+  std::string pathHomeFromOf(const std::string& body) const { return memberOf(body, "pathHomeFrom"); }
+  // **What the job heard of its own packets** (task p1.34-99): the `air` record, or "" for a job
+  // that sent nothing through a hop - which includes every job on a mesh that does not listen for
+  // a relay, and that is every mesh until a test turns the listening on.
+  std::string airOf(const std::string& body) const { return memberOf(body, "air"); }
   std::string repeaterClockOf(const std::string& body) const { return memberOf(body, "repeaterClockS"); }
   std::string agentClockOf(const std::string& body) const { return memberOf(body, "agentClockS"); }
 
@@ -322,7 +333,7 @@ class RunnerTest : public ::testing::Test {
     if (tierAt == std::string::npos) return ::testing::AssertionFailure() << "no loggedInAs: " << body;
     std::string withoutTheTier = body;
     withoutTheTier.erase(tierAt, body.find(',', tierAt + 1) - tierAt);
-    return fake::followsShapeOf(withoutTheTier, fake::contract("JobResultReportWithClock"));
+    return fake::followsShapeOf(withoutTheTier, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")));
   }
   std::string dataOf(const std::string& body) const { return memberOf(body, "data"); }
   std::string logOf(const std::string& body) const { return memberOf(body, "log"); }
@@ -542,7 +553,7 @@ TEST_F(RunnerTest, AStatusReadAtGuestAsksForTheOwnerInfoToo) {
   // `JobResultReportWithClock.json` since meshmaster.dk's task p4.37-210: this job made a login
   // of its own, so it carries the two clock members, and that file is `JobResultReport.json`'s
   // members plus those two, in the record's order.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReportWithClock")));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock"))));
   const std::string data = dataOf(body);
   EXPECT_TRUE(fake::followsShapeOf(data, fake::contract("StatusResult")));
   // The values are status-response.hex's, which test/test_reply_codec asserts for the same bytes.
@@ -1796,12 +1807,12 @@ TEST_F(RunnerTest, AConsoleReplyThatCameTooLateIsNotStoredAsTheNextLinesValue) {
   EXPECT_EQ(transactionsOf(body), 7)
       << "the login, two tries of `get name`, `get tx`, `get repeat`, `ver` and `board`";
 
-  // The log of a read this long no longer holds its own first lines: `JobLog` is 1 024 bytes and
-  // drops whole entries off the front when it fills, and since task p1.21-71 every answered
-  // exchange says how its reply came home as well as how the request went. The entry this test
-  // is about is the drop, which is near the end and survives; the retry's own *no reply* and the
-  // one sentence about the prefixes are the earliest entries and are gone. The prefixes
-  // themselves are read out of the fake below, and
+  // `JobLog` is 2 048 bytes since task p1.34-99 and drops whole entries off the front when it
+  // fills, and since task p1.21-71 every answered exchange says how its reply came home as well as
+  // how the request went - with the hops by name since this task. A read this long is the one that
+  // came closest to the old kilobyte; what the test is about either way is the entry at the drop,
+  // and both it and the retry's *ok* are asserted here whether or not the front was cut. The
+  // prefixes themselves are read out of the fake below, and
   // `EveryConsoleLineOfAJobCarriesItsOwnPrefixAndNoTwoAreTheSame` holds that sentence on a
   // shorter job.
   const std::string log = logOf(body);
@@ -2681,7 +2692,7 @@ TEST_F(RunnerTest, AGuestLoginNobodyAnsweredIsFailedAtTheLogin) {
   EXPECT_EQ(mesh.logins(), 2) << "the two tries of the login sequence";
   EXPECT_EQ(failedAtOf(body), "login") << body;
   // And it is the failed fixture's shape: the one field an `ok` result never carries, last.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReportFailed"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportFailed")))) << body;
 }
 
 // `acl`, the class of this exit node's own key: a response to the login that is not a login reply
@@ -2754,7 +2765,7 @@ TEST_F(RunnerTest, AJobThatSentNothingCarriesNoFailedAt) {
   EXPECT_EQ(outcomeOf(body), "timeout");
   EXPECT_EQ(mesh.sendCount(), 0);
   EXPECT_EQ(failedAtOf(body), "") << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << body;
 }
 
 // An `ok` result never carries it - the fixtures' own README says so, which is why
@@ -2771,7 +2782,7 @@ TEST_F(RunnerTest, AnOkResultCarriesNoFailedAt) {
   EXPECT_EQ(failedAtOf(body), "") << body;
   // The login this job made puts the clock pair on the envelope (meshmaster.dk's task p4.37-210),
   // which is `JobResultReportWithClock.json`'s shape.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReportWithClock"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << body;
 }
 
 // The two words are the server's `JobFailedAt`, read out of the fixture rather than typed here:
@@ -2815,9 +2826,9 @@ TEST_F(RunnerTest, AJobThatLoggedInReportsTheRepeatersClockAndThisBoardsOwn) {
   EXPECT_GE(ours, kNow) << body;
   EXPECT_LE(ours, platform.clock().now()) << body;
   // The envelope's shape is the fixture's, with the pair last of all.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReportWithClock"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << body;
   // The difference is said on the **console**, for a bench, and nowhere else: nothing worked out
-  // from the two numbers travels in the result, and the job's own log - 1 024 bytes, whole
+  // from the two numbers travels in the result, and the job's own log - 2 048 bytes, whole
   // entries falling off the front - is left for what the job did.
   EXPECT_TRUE(fake::LogCapture::the().holds("the repeater's clock says " + std::to_string(kNow - 600)));
   EXPECT_TRUE(fake::LogCapture::the().holds(" s behind; both go in the result"));
@@ -2879,7 +2890,7 @@ TEST_F(RunnerTest, AJobThatReusedASessionReportsNoClock) {
   EXPECT_EQ(repeaterClockOf(second), "") << second;
   EXPECT_EQ(agentClockOf(second), "") << second;
   // And the shape of a result with neither member is still the fixture's.
-  EXPECT_TRUE(fake::followsShapeOf(second, fake::contract("JobResultReportWithClock"))) << second;
+  EXPECT_TRUE(fake::followsShapeOf(second, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << second;
 }
 
 // **A job through the local door reports none.** The door at this end answers the login itself
@@ -3336,7 +3347,7 @@ TEST_F(RunnerTest, AnExtensionsOwnTypeIsClaimedRunAndReported) {
   EXPECT_EQ(dataOf(body), "{\"slept\":true,\"heardTheRepeater\":true}") << "its data, in the result envelope";
   EXPECT_EQ(transactionsOf(body), 1) << "the runner still counts the pacing";
   EXPECT_NE(logOf(body).find("the extension ran this type"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport")));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport"))));
 }
 
 TEST_F(RunnerTest, ATypeNobodyHandlesIsStillUnsupportedWithAnExtensionSet) {
@@ -3664,8 +3675,12 @@ TEST_F(RunnerTest, TwentyTwoNovemberTheRepliesComeBackTheWayTheRequestsWent) {
   // Every reply came home along the hops the request went out by, and the log says so at each.
   const std::string log = logOf(body);
   EXPECT_EQ(log.find("reply flooded"), std::string::npos) << log;
-  EXPECT_NE(log.find("way back: 2 hop(s)"), std::string::npos) << log;
-  EXPECT_NE(log.find("logged in as read-only, firmware level 2 (direct, reply direct)"), std::string::npos) << log;
+  // **The hops by name** (task p1.34-99), in the way back and in every send: the way back names
+  // the claim's two hops reversed, and the login went out direct through them in their own order.
+  EXPECT_NE(log.find("way back f77b/ef15 (reversed), "), std::string::npos) << log;
+  EXPECT_NE(log.find("logged in as read-only, firmware level 2 (direct via ef15/f77b, reply direct)"),
+            std::string::npos)
+      << log;
   int direct = 0;
   for (size_t at = 0; (at = log.find("reply direct", at)) != std::string::npos; at += 12) direct++;
   EXPECT_EQ(direct, 3) << "the login's reply and both requests' (" << log << ")";
@@ -3732,7 +3747,8 @@ TEST_F(RunnerTest, AGuestsFirstLoginEndsDirectAndTellsExactlyTwoWaysBack) {
   EXPECT_TRUE(mesh.waysBack()[1].stored);
   EXPECT_EQ(transactionsOf(body), 3) << "the login and the two requests, as they always were";
   const std::string log = logOf(body);
-  EXPECT_NE(log.find("(direct, reply flooded)"), std::string::npos) << "the login's own reply was flooded: " << log;
+  EXPECT_NE(log.find("(direct via ef15/f77b, reply flooded via f77b/ef15)"), std::string::npos)
+      << "the login's own reply was flooded, and the log names the hops both ways: " << log;
   EXPECT_NE(log.find("way back again (the reply came flooded)"), std::string::npos) << log;
   EXPECT_NE(log.find("reply direct"), std::string::npos) << log;
 
@@ -3767,7 +3783,7 @@ TEST_F(RunnerTest, APairOfNoHopsTellsTheEmptyPathAsItsWayBack) {
   ASSERT_EQ(mesh.waysBackCount(), 1);
   EXPECT_TRUE(mesh.waysBack()[0].path.empty()) << "the empty path, which a repeater stores as direct";
   EXPECT_TRUE(mesh.waysBack()[0].stored);
-  EXPECT_NE(logOf(body).find("way back: 0 hop(s), 0 ms to clear"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("way back no hops (reversed), 0 ms to clear"), std::string::npos) << logOf(body);
   EXPECT_EQ(logOf(body).find("reply flooded"), std::string::npos) << logOf(body);
 }
 
@@ -3788,7 +3804,7 @@ TEST_F(RunnerTest, AFourHopPathInThreeByteHashesIsReversedAtThatWidth) {
   EXPECT_EQ(told.hashSize, 3);
   const std::vector<uint8_t> reversed = {0xd1, 0xd2, 0xd3, 0xc1, 0xc2, 0xc3, 0xb1, 0xb2, 0xb3, 0xa1, 0xa2, 0xa3};
   EXPECT_EQ(told.path, reversed) << "the claim's hops, in the opposite order, at their own width";
-  EXPECT_NE(logOf(body).find("way back: 4 hop(s)"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("way back d1d2d3/c1c2c3/b1b2b3/a1a2a3 (reversed)"), std::string::npos) << logOf(body);
   EXPECT_EQ(logOf(body).find("reply flooded"), std::string::npos) << logOf(body);
 }
 
@@ -3876,7 +3892,8 @@ TEST_F(RunnerTest, AWayBackLostOnTheAirIsToldOnceMoreAndThenTheRepliesAreDirect)
   ASSERT_EQ(mesh.waysBackCount(), 2);
   EXPECT_FALSE(mesh.waysBack()[0].reached);
   EXPECT_TRUE(mesh.waysBack()[1].stored);
-  EXPECT_NE(logOf(body).find("(direct, reply flooded)"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("(direct via ef15/f77b, reply flooded via f77b/ef15)"), std::string::npos)
+      << logOf(body);
   EXPECT_NE(logOf(body).find("way back again (the reply came flooded)"), std::string::npos) << logOf(body);
   EXPECT_NE(logOf(body).find("reply direct"), std::string::npos) << logOf(body);
   EXPECT_EQ(transactionsOf(body), 2);
@@ -3982,8 +3999,7 @@ TEST_F(RunnerTest, AFloodedLoginWhoseReplyCameHomeAnotherWayTellsTheReplysOwnPat
   const std::vector<uint8_t> home = {0x4a, 0x1c, 0x7f, 0x02};
   EXPECT_EQ(told.path, home) << "the reply's own path, as it arrived and not reversed";
   EXPECT_EQ(told.from, mm::WayHome::Flood);
-  EXPECT_NE(logOf(body).find("way back along the path a flood taught: 2 hop(s) the reply came home by"),
-            std::string::npos)
+  EXPECT_NE(logOf(body).find("way back along the path a flood taught 4a1c/7f02 (flood)"), std::string::npos)
       << logOf(body);
   EXPECT_NE(logOf(body).find("reply direct"), std::string::npos) << logOf(body);
 }
@@ -4028,7 +4044,8 @@ TEST_F(RunnerTest, AFloodedReplyHeardWithNoHopBetweenTellsAWayBackOfNoHops) {
   ASSERT_EQ(mesh.waysBackCount(), 1);
   EXPECT_TRUE(mesh.waysBack()[0].path.empty()) << "no hops at all, which a repeater stores as direct";
   EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Flood);
-  EXPECT_NE(logOf(body).find("0 hop(s) the reply came home by"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("way back along the path a flood taught no hops (flood)"), std::string::npos)
+      << logOf(body);
 }
 
 TEST_F(RunnerTest, AClaimThatNamesTheWayHomeTellsItAndNotTheWayOutReversed) {
@@ -4051,7 +4068,7 @@ TEST_F(RunnerTest, AClaimThatNamesTheWayHomeTellsItAndNotTheWayOutReversed) {
   EXPECT_NE(logOf(body).find("the claim names the way home: 2 hop(s), told as they are and not reversed"),
             std::string::npos)
       << logOf(body);
-  EXPECT_NE(logOf(body).find("way back: 2 hop(s) the claim named as the way home"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("way back aa01/bb02 (claim)"), std::string::npos) << logOf(body);
 }
 
 TEST_F(RunnerTest, AClaimThatNamesNoWayHomeTellsTheWayOutReversedPacketForPacketAsBefore) {
@@ -4070,7 +4087,7 @@ TEST_F(RunnerTest, AClaimThatNamesNoWayHomeTellsTheWayOutReversedPacketForPacket
   const std::vector<uint8_t> reversed = {0xf7, 0x7b, 0xef, 0x15};
   EXPECT_EQ(mesh.waysBack()[0].path, reversed);
   EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Reversed);
-  EXPECT_NE(logOf(body).find("way back: 2 hop(s), "), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("way back f77b/ef15 (reversed), "), std::string::npos) << logOf(body);
   EXPECT_EQ(logOf(body).find("the claim names the way home"), std::string::npos) << logOf(body);
   EXPECT_EQ(logOf(body).find("came home by"), std::string::npos) << logOf(body);
 }
@@ -4195,6 +4212,214 @@ TEST_F(RunnerTest, ARouteFloodReportsTheWayHomeAndADirectDiscoverReportsNone) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// A job says its paths (task p1.34-99; meshmaster.dk's task p4.65-297)
+//
+// Job 83257 of 17 December 2026 was a `telemetry` from Kibaek through DK_6933_Kibaek to TwinOak
+// Nr Snede: twelve packets with the ways back, seven of them asking, one answer. Its log said *no
+// reply (direct)* six times and named no hop at all, and the hop had in fact relayed ten of the
+// twelve - which took seven hours of MeshView's packets read by hand to learn, of air this exit
+// node had heard with its own radio.
+//
+// Three members now say it in the result: `pathHome` and `pathHomeFrom`, the way back this job
+// told and where its hops came from, and `air`, what the job sent through a hop and what came
+// back. It is **evidence and nothing else**: nothing waits, retries or fails on a relay heard or
+// not heard, which the last test of this block is what proves.
+
+TEST_F(RunnerTest, AJobThatToldTheWayOutReversedSaysReversed) {
+  // The ordinary job: the claim names the hops out, nothing has taught another way home, and the
+  // way back told is those hops backwards.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12720, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Reversed);
+  EXPECT_EQ(pathHomeOf(body), "[\"f77b\",\"ef15\"]") << "the way out, backwards: " << body;
+  EXPECT_EQ(pathHomeFromOf(body), "reversed") << body;
+}
+
+TEST_F(RunnerTest, AJobThatToldAFloodedReplysPathSaysFlood) {
+  // The flood-taught way home of task p1.34-98: the reply to a flooded login came back by hops of
+  // its own, and those are what was told - so the result says `flood` and the hops are the reply's
+  // own, in the order they were travelled and not reversed.
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setReturnPath({0x69, 0x33, 0x89, 0xb8}, 2);            // out: 6933 -> 89b8
+  mesh.setFloodReplyCameHomeBy({0x4a, 0x1c, 0x7f, 0x02}, 2);  // home: 4a1c -> 7f02
+  const std::string body = run(fake::Job(12721, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Flood);
+  EXPECT_EQ(pathHomeOf(body), "[\"4a1c\",\"7f02\"]") << body;
+  EXPECT_EQ(pathHomeFromOf(body), "flood") << body;
+}
+
+TEST_F(RunnerTest, AJobThatToldTheClaimsWayHomeSaysClaim) {
+  // `path.home` on the claim: the server naming the way back itself. Told as it is, and the result
+  // says so - which is how MeshMaster can see that its own hops were the ones used.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12722, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"})
+                                   .withWayHome({"aa01", "bb02"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Claim);
+  EXPECT_EQ(pathHomeOf(body), "[\"aa01\",\"bb02\"]") << "the claim's own hops: " << body;
+  EXPECT_EQ(pathHomeFromOf(body), "claim") << body;
+}
+
+TEST_F(RunnerTest, AJobThatToldAWayBackTwiceReportsTheLastOneAndNotAList) {
+  // **The last one told**, where a job told more than one (the contract). The first way back is
+  // dropped by a repeater whose access list does not hold this key yet, the login that writes that
+  // entry is answered with a flood, and the way back goes once more before the request - two
+  // tellings in one job, and **one** pair in the result: the hops and the word of
+  // `waysBack()[1]`, which is the second of them, and no second `pathHome` anywhere.
+  mesh.loseTheNextWaysBack(1);
+  const std::string body = run(fake::Job(12723, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 2) << logOf(body);
+  EXPECT_EQ(pathHomeFromOf(body), mm::wayHomeName(mesh.waysBack()[1].from)) << body;
+  EXPECT_EQ(pathHomeOf(body), "[\"f77b\",\"ef15\"]") << body;
+  EXPECT_EQ(body.find("\"pathHome\"", body.find("\"pathHome\"") + 1), std::string::npos)
+      << "one pair, and not one per telling: " << body;
+}
+
+TEST_F(RunnerTest, SevenPacketsThroughAHopSixRelaysHeardAndOneAnswerAreWhatTheAirSays) {
+  // Job 83257's own shape, built out of the pieces that make it: a neighbours read through one hop
+  // whose first login went unanswered, whose login was then answered with a flood - so the way back
+  // went a third time - and whose one page was never answered at either try.
+  //
+  // Seven packets left this exit node through the hop: three ways back, two logins and the two
+  // tries of the page. Six of them the hop was heard relaying on and the seventh it was not; four
+  // of them asked for an answer, and **one** answer came, which was the second login.
+  mesh.theFirstHopRelays({{true, 0}, {true, 0}, {true, 0}, {true, 0}, {true, 0}, {true, 0}, {false, 0}});
+  mesh.beSilentToTheNextLogins(1);
+  mesh.setNeighbours({fake::NeighbourEntry{repeater(), 342u, 29}});
+  mesh.silenceTheNeighboursPageFrom(1);
+  const std::string body = run(fake::Job(12724, "neighbours")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .alongPath({"6933"}));
+
+  EXPECT_EQ(airOf(body), "{\"sent\":7,\"relayHeard\":6,\"asked\":4,\"answered\":1}") << logOf(body) << "\n" << body;
+  // And the log says, of each send, whether the hop was heard with it - which is the whole of what
+  // the seven hours of MeshView were read for.
+  const std::string log = logOf(body);
+  EXPECT_NE(log.find("direct via 6933, relayed"), std::string::npos) << log;
+  EXPECT_NE(log.find("direct via 6933, relay not heard"), std::string::npos) << log;
+}
+
+TEST_F(RunnerTest, ARelayHeardAfterTheWindowIsNotCounted) {
+  // The window is the wait for the send's own answer, and five seconds for a way back. A hop
+  // heard relaying a packet a minute later is a hop that relayed something: it says nothing about
+  // whether this packet got where it was going in time, so it is not counted. The packets are
+  // still counted - `sent` is the sends, heard or not.
+  mesh.theFirstHopRelaysEverything(60000);
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12725, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(airOf(body), "{\"sent\":4,\"relayHeard\":0,\"asked\":3,\"answered\":3}") << logOf(body) << "\n" << body;
+  EXPECT_NE(logOf(body).find("relay not heard"), std::string::npos) << logOf(body);
+  EXPECT_EQ(logOf(body).find(", relayed"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, AJobWithNoHopHasNoAir) {
+  // A direct neighbour: the claim's path is a known path of **zero** hops, so no packet of this
+  // job went through a hop and there is no first hop to have heard. `air` is absent - not a record
+  // of zeroes, which would say *nothing relayed mine* where the truth is *there was no hop*.
+  mesh.theFirstHopRelaysEverything();
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12726, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .asDirectNeighbour());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(airOf(body), "") << "no hop, so nothing to hear: " << body;
+  EXPECT_EQ(body.find("\"air\""), std::string::npos) << body;
+  // The way back was still told, and the result still says which - a pair of no hops tells the
+  // empty path, and that is `reversed` all the same.
+  EXPECT_EQ(pathHomeOf(body), "[]") << body;
+  EXPECT_EQ(pathHomeFromOf(body), "reversed") << body;
+}
+
+TEST_F(RunnerTest, AJobWhoseRelayIsNeverHeardRunsAndRetriesAndEndsExactlyAsBefore) {
+  // The listening is evidence and nothing else: a hop never heard relaying anything is a hop that
+  // may well have relayed everything, and nothing waits, is sent again or fails on it. So this
+  // read is packet for packet, retry for retry and outcome for outcome the read of
+  // `AGrantWhoseLineNeverArrivedIsSentOnceMoreAndThenConfirmed`: one way back, one login, the line
+  // lost, the line again, and `ok`. The only difference anywhere is the clause on each send of
+  // the log and the `air` beside the result - and `relayHeard` 0 is the strongest case for that,
+  // because it is the reading on which acting would have cost this job its answer.
+  mesh.theFirstHopIsNeverHeard();
+  mesh.loseTheNextLines("get name", 1);
+  const std::string body = run(fake::Job(12727, "config.read")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .alongPath({"ef15", "f77b"})
+                                   .withPayload("{\"keys\":[\"name\"]}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << logOf(body);
+  EXPECT_EQ(failedAtOf(body), "") << body;
+  EXPECT_EQ(mesh.timesSent("get name"), 2) << "lost once, sent again once, and not a packet more";
+  EXPECT_NE(logOf(body).find("cli 'get name' try 1: no reply"), std::string::npos) << logOf(body);
+  EXPECT_NE(logOf(body).find("cli 'get name' try 2: ok"), std::string::npos) << logOf(body);
+  EXPECT_NE(dataOf(body).find("\"name\""), std::string::npos) << "the answer the second try got: " << dataOf(body);
+  // What did change: the evidence beside the result, and the clause the log puts on each send.
+  EXPECT_NE(airOf(body).find("\"relayHeard\":0"), std::string::npos) << body;
+  EXPECT_NE(logOf(body).find("relay not heard"), std::string::npos) << logOf(body);
+  EXPECT_EQ(logOf(body).find(", relayed"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, TheLogOfAJobThroughTwoHopsNamesBothHopsInTheWayBackAndInASend) {
+  // What Thomas asked for on 17 December: *i'd like to log it on the job! So its easier to see in
+  // the logs*. Two hops, named in the way back and named again on every send that went through
+  // them - the way back in the order it was told, the send in the order it goes out.
+  mesh.theFirstHopRelaysEverything();
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12729, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"6933", "89b8"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  const std::string log = logOf(body);
+  EXPECT_NE(log.find("way back 89b8/6933 (reversed), "), std::string::npos) << "the way back, hop by hop: " << log;
+  EXPECT_NE(log.find("(direct via 6933/89b8, relayed"), std::string::npos) << "and the send, hop by hop: " << log;
+  // Both hops, in both lines, and the same two as the claim's path.
+  for (const char* hop : {"6933", "89b8"}) {
+    EXPECT_NE(log.find(hop), std::string::npos) << hop << " is named nowhere in " << log;
+  }
+  EXPECT_EQ(pathHomeOf(body), "[\"89b8\",\"6933\"]") << body;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The result's log, one entry per line (task p1.10-38)
 //
 // `JobLog` joins its entries with a `'\n'`, as MeshMaster.Agent's `JobLog.Append` does, because
@@ -4202,10 +4427,11 @@ TEST_F(RunnerTest, ARouteFloodReportsTheWayHomeAndADirectDiscoverReportsNone) {
 // their own - so a `"; "` between entries was a paragraph the page could not split back up.
 // `logOf` unescapes, so a `'\n'` here is the `\n` the envelope carried.
 
-// The entry the drop test fills the buffer with: 41 characters, so a kilobyte holds twenty-four
-// of them and the twenty-fifth is what makes the buffer drop. The format string is written out
-// at both of its two uses rather than held in a variable, so that it stays a literal to
-// `JobLog::add`'s printf attribute.
+// The entry the drop test fills the buffer with: 41 characters, so two kilobytes hold forty-eight
+// of them and the forty-ninth is the one that makes the buffer drop - whole, since task p1.34-99,
+// because `add` now measures the entry and drops the front rather than cut the newest line in half
+// (a kilobyte held twenty-four of these). The format string is written out at both of its two uses
+// rather than held in a variable, so that it stays a literal to `JobLog::add`'s printf attribute.
 std::string filler(int i) {
   char text[64];
   std::snprintf(text, sizeof text, "entry %03d of a job that said a great deal", i);
@@ -4244,7 +4470,7 @@ TEST(JobLog, FillingTheBufferDropsWholeEntriesSoTheFirstLineIsAWholeEntry) {
   mm::JobLog log;
   for (int i = 0; i < 200; i++) log.add("entry %03d of a job that said a great deal", i);
   const std::string text = log.text();
-  ASSERT_LT(text.size(), 1024u) << "the kilobyte buffer still bounds it";
+  ASSERT_LT(text.size(), 2048u) << "the two-kilobyte buffer still bounds it";
 
   // The oldest line left is an entry from its first character to its last, not the tail of one
   // cut at byte 512.
@@ -4264,7 +4490,7 @@ TEST(JobLog, AnEntryLongerThanHalfTheBufferIsCutButStillBounded) {
   mm::JobLog log;
   const std::string huge(5000, 'x');
   for (int i = 0; i < 5; i++) log.add("%s", huge.c_str());
-  EXPECT_LT(std::strlen(log.text()), 1024u) << "there is no line break to cut at, so the half goes as it always did";
+  EXPECT_LT(std::strlen(log.text()), 2048u) << "there is no line break to cut at, so the half goes as it always did";
   EXPECT_GT(std::strlen(log.text()), 0u);
 
   // A short entry before one that long puts the only line break well before the half, so there

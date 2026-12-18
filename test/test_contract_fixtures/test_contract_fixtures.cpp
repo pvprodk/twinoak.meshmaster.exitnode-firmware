@@ -8,10 +8,11 @@
 // From F-01 on, the tests that round-trip the agent's envelopes read the same files.
 //
 // The second half of this file is tests/fixtures/contracts-ahead/, the envelopes a task writes
-// here from its own line while meshmaster.dk has not landed them. **Seven wait**:
-// `RouteFloodPayload.json`, the payload of the job type task p1.29-86 built, from the contract
-// text that repository's task p4.58-282 carries word for word; and the console's six (task
-// p1.31-88), from its task p4.63-291, which had not run when this side did.
+// here from its own line while meshmaster.dk has not landed them. **`kWaiting` below names every
+// one of them**, each beside the bytes its task carries: `RouteFloodPayload.json`, the payload of
+// the job type task p1.29-86 built, from the contract text that repository's task p4.58-282 carries
+// word for word; the console's six (task p1.31-88), from its task p4.63-291; and so on down to the
+// three members of a job's paths (task p1.34-99).
 
 #include <gtest/gtest.h>
 
@@ -78,6 +79,50 @@ Manifest read_manifest() {
     if (!e.name.empty()) m.entries.push_back(e);
   }
   return m;
+}
+
+// The top-level member names of a JSON object, in the order they are written. The same reading
+// `test/support/Fixtures.h`'s `keysOf` makes, written again here because this suite links none of
+// the fakes: a member name is a string at depth 1 that a colon follows.
+std::vector<std::string> keys_of(const std::string& json) {
+  std::vector<std::string> keys;
+  int depth = 0;
+  bool in_string = false;
+  bool escaped = false;
+  bool collecting = false;
+  std::string current;
+  for (std::size_t i = 0; i < json.size(); i++) {
+    const char c = json[i];
+    if (in_string) {
+      if (escaped) {
+        escaped = false;
+      } else if (c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        in_string = false;
+        if (collecting) {
+          std::size_t j = i + 1;
+          while (j < json.size() && json[j] == ' ') j++;
+          if (j < json.size() && json[j] == ':') keys.push_back(current);
+        }
+        collecting = false;
+        current.clear();
+      } else if (collecting) {
+        current.push_back(c);
+      }
+      continue;
+    }
+    if (c == '"') {
+      in_string = true;
+      collecting = depth == 1;
+      current.clear();
+    } else if (c == '{' || c == '[') {
+      depth++;
+    } else if (c == '}' || c == ']') {
+      depth--;
+    }
+  }
+  return keys;
 }
 
 std::string read_file(const fs::path& path) {
@@ -422,14 +467,43 @@ const char kJobResultReportLoginAfterSilence[] =
 // and `learnedAt` and not beside `hops`, and the contract's own sample shows it beside `hops` only
 // because that sample carries neither of the middle two.
 //
-// `DiscoverResultPathHome` is `DiscoverResult.json` with the member inside its `path`;
-// `ClaimedJobPathHome` is `ClaimedJob.json` with the member inside **its** `path`, which is the same
-// record. That second one is the shape this firmware **reads**, and the server writes it in no claim
-// at all yet - its task's deliverable 5 is a test that it does not - so it waits here for a
-// generated twin that does not exist yet and may never: the report says so.
-const char kDiscoverResultPathHome[] =
-    "{\"path\":{\"hops\":[\"a1\",\"7f\"],\"source\":\"login\",\"learnedAt\":\"2026-09-18T10:12:0"
-    "0Z\",\"home\":[\"7f\",\"a1\"]},\"loggedInAs\":\"admin\"}\n";
+// **Copied, not written** (task p1.34-99): meshmaster.dk's task p4.65-297 landed on that
+// repository's `master` on 18 December as `5bbffa5`, so these are the bytes its own generator
+// writes and no longer a reading of the contract's line. Task p1.34-98 had written two from the
+// line while that work sat uncommitted in the clone beside this one, and the comparison it owed is
+// done: `ClaimedJobPathHome.json` is the same bytes to the byte, and the result fixture is **not** -
+// it is generated under the name `DiscoverResultHome.json`, from job 83257's own hops and the day
+// they were learned rather than from `DiscoverResult.json`'s sample. The waiting file was corrected
+// to the copied bytes and renamed with them, exactly as task p1.31-88 corrected
+// `HeartbeatReplyConsole.json`: a fixture that is not the other end's bytes is a wire the two ends
+// do not agree on, and that is found before a release and not after one.
+//
+// `ClaimedJobPathHome` is still the one of the four that **this server never sends**: its own task's
+// test holds that no claim carries `path.home`, and the file exists because this firmware reads the
+// shape.
+const char kDiscoverResultHome[] =
+    "{\"path\":{\"hops\":[\"6933\",\"89b8\"],\"source\":\"login\",\"learnedAt\":\"2026-12-17T14:08:00"
+    "Z\",\"home\":[\"89b8\",\"6933\"]},\"loggedInAs\":\"admin\"}\n";
+
+// **The paths of a job in a result** (task p1.34-99; the same task of that repository): `pathHome`
+// and `pathHomeFrom` say which way back this job told and where its hops came from, and `air` says
+// what the first hop was heard doing with its packets. All three are **absent by contract**, so the
+// copied tree carries them on a named second sample and `JobResultReport.json` is byte for byte what
+// it was; `JobAir.json` is the member as a record of its own, as `RegionLoadReport.json` is.
+const char kJobResultReportPaths[] =
+    "{\"clientId\":\"e7ca\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\",\"finishedAt\":"
+    "\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,\"transactions\""
+    ":2,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,\"lastSnr\":6.25,\"uptim"
+    "eS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,\"recvFlood\":900,\"recvD"
+    "irect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,\"dups\":{\"flood\":3,\"di"
+    "rect\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\",\"nodeName\":\"Gre"
+    "naa Chimney #1\",\"ownerInfo\":\"TwinOak\"},\"log\":\"login (guest) try 1: ok; way back 6933 (fl"
+    "ood), 1435 ms to clear; status req 1 try (direct via 6933, relayed); 4.2 s\",\"pathHome\":[\"693"
+    "3\"],\"pathHomeFrom\":\"flood\",\"air\":{\"sent\":12,\"relayHeard\":10,\"asked\":7,\"answered\":"
+    "1}}\n";
+
+const char kJobAir[] =
+    "{\"sent\":12,\"relayHeard\":10,\"asked\":7,\"answered\":1}\n";
 
 const char kClaimedJobPathHome[] =
     "{\"id\":12345,\"type\":\"status\",\"repeater\":{\"id\":17,\"label\":\"Grenaa Chimney #1\",\"publ"
@@ -459,8 +533,10 @@ const std::vector<Waiting> kWaiting = {
     {"ClaimedJobLoginNone.json", kClaimedJobLoginNone},
     {"JobResultReportLoginNone.json", kJobResultReportLoginNone},
     {"JobResultReportLoginAfterSilence.json", kJobResultReportLoginAfterSilence},
-    {"DiscoverResultPathHome.json", kDiscoverResultPathHome},
+    {"DiscoverResultHome.json", kDiscoverResultHome},
     {"ClaimedJobPathHome.json", kClaimedJobPathHome},
+    {"JobResultReportPaths.json", kJobResultReportPaths},
+    {"JobAir.json", kJobAir},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -596,33 +672,76 @@ TEST(WaitingFixtures, TheAccessListsFourAreTheirEnvelopesWithTheMemberLast) {
 // after that record's positional parameters the member lands after `learnedAt` - the last of the
 // four and not the second. The same record carries it in a result and in a claim, which is why the
 // two waiting files are the two envelopes that hold one.
-TEST(WaitingFixtures, TheWayHomesTwoAreTheirEnvelopesWithTheMemberLastOfThePath) {
-  const std::string result = read_file(ahead_dir() / "DiscoverResultPathHome.json");
+TEST(WaitingFixtures, TheWayHomesTwoCarryTheMemberLastOfThePathRecord) {
+  const std::string result = read_file(ahead_dir() / "DiscoverResultHome.json");
   const std::string claim = read_file(ahead_dir() / "ClaimedJobPathHome.json");
-  const std::string baseResult = read_file(fixtures_dir() / "DiscoverResult.json");
   const std::string baseClaim = read_file(fixtures_dir() / "ClaimedJob.json");
-  for (const std::string* one : {&result, &claim, &baseResult, &baseClaim}) {
+  for (const std::string* one : {&result, &claim, &baseClaim}) {
     ASSERT_FALSE(one->empty()) << "run tools/sync-fixtures.ps1";
   }
 
-  // Each waiting file is its copied envelope with the member inserted before the `path` object's
-  // closing brace, and nothing else moved.
-  const std::string resultHome = ",\"home\":[\"7f\",\"a1\"]";
-  const std::string claimHome = ",\"home\":[\"7f\",\"a1\"]";
-  const std::string resultPathEnd = "2026-09-18T10:12:00Z\"}";
+  // The **claim** is still its copied envelope with the member inserted before the `path` object's
+  // closing brace and nothing else moved, which is what makes it the shape this firmware reads.
   const std::string claimPathEnd = "2026-09-18T10:00:00Z\"}";
-  std::string wantResult = baseResult;
   std::string wantClaim = baseClaim;
-  ASSERT_NE(std::string::npos, wantResult.find(resultPathEnd));
   ASSERT_NE(std::string::npos, wantClaim.find(claimPathEnd));
-  wantResult.replace(wantResult.find(resultPathEnd), resultPathEnd.size(), "2026-09-18T10:12:00Z\"" + resultHome + "}");
-  wantClaim.replace(wantClaim.find(claimPathEnd), claimPathEnd.size(), "2026-09-18T10:00:00Z\"" + claimHome + "}");
-  EXPECT_EQ(wantResult, result) << "DiscoverResultPathHome.json is no longer DiscoverResult.json plus the member";
+  wantClaim.replace(wantClaim.find(claimPathEnd), claimPathEnd.size(),
+                    "2026-09-18T10:00:00Z\",\"home\":[\"7f\",\"a1\"]}");
   EXPECT_EQ(wantClaim, claim) << "ClaimedJobPathHome.json is no longer ClaimedJob.json plus the member";
 
-  // And the member is **after** `learnedAt` in both, which is the order the record declares.
+  // The **result** is a named second sample of its own and not `DiscoverResult.json` plus a member:
+  // its hops and its `learnedAt` are job 83257's, which is the job the whole of task p4.65-297 and
+  // this one were written for. What holds of both is the one thing the record decides - the member
+  // is **after** `learnedAt`, last of the four, because `PathInfo.Home` is a property declared after
+  // that record's positional parameters.
   EXPECT_LT(result.find("\"learnedAt\""), result.find("\"home\""));
   EXPECT_LT(claim.find("\"learnedAt\""), claim.find("\"home\""));
+  EXPECT_NE(result.find("\"home\":[\"89b8\",\"6933\"]}"), std::string::npos)
+      << "the hops the reply came home by, last of the path record: " << result;
+
+  // And `DiscoverResult.json` itself is untouched: `home` is absent by contract, so the copied tree
+  // puts it on this sample and leaves the base alone.
+  EXPECT_EQ(read_file(fixtures_dir() / "DiscoverResult.json").find("\"home\""), std::string::npos);
+}
+
+// **The three members of a job's paths go after everything else** (task p1.34-99): `pathHome`,
+// `pathHomeFrom` and `air`, in that order, after `log` and after every optional member of the
+// record - which is where `JobResultReport`'s own parameter order ends. `test/support/Fixtures.h`'s
+// `withThePathsOfAJob` says exactly that of a run's result, and this is what makes that claim the
+// contract's rather than the helper's.
+TEST(WaitingFixtures, ThePathsOfAJobAreTheResultsOwnMembersAfterEverythingElse) {
+  const std::string paths = read_file(ahead_dir() / "JobResultReportPaths.json");
+  const std::string air = read_file(ahead_dir() / "JobAir.json");
+  const std::string base = read_file(fixtures_dir() / "JobResultReport.json");
+  for (const std::string* one : {&paths, &air, &base}) {
+    ASSERT_FALSE(one->empty()) << "run tools/sync-fixtures.ps1";
+  }
+
+  // The base is byte for byte what it was: all three are absent by contract.
+  for (const char* member : {"pathHome", "pathHomeFrom", "air"}) {
+    EXPECT_EQ(base.find(std::string("\"") + member + "\":"), std::string::npos)
+        << "JobResultReport.json carries " << member << ", and all three are absent by contract";
+  }
+
+  // And the sample's own keys are the base's keys and then these three, in this order and last.
+  const std::vector<std::string> want = keys_of(base);
+  std::vector<std::string> got = keys_of(paths);
+  ASSERT_EQ(got.size(), want.size() + 3) << paths;
+  for (std::size_t i = 0; i < want.size(); i++) EXPECT_EQ(got[i], want[i]) << "member " << i;
+  EXPECT_EQ(got[want.size()], "pathHome");
+  EXPECT_EQ(got[want.size() + 1], "pathHomeFrom");
+  EXPECT_EQ(got[want.size() + 2], "air");
+
+  // `JobAir.json` is the member as a record of its own, and the result nests it verbatim - as
+  // `JobResultReportRegionClosed.json` nests `RegionLoadReport.json`.
+  std::string bare = air;
+  while (!bare.empty() && (bare.back() == '\n' || bare.back() == '\r')) bare.pop_back();
+  EXPECT_NE(paths.find("\"air\":" + bare), std::string::npos)
+      << "JobResultReportPaths.json no longer holds JobAir.json verbatim";
+  EXPECT_NE(bare.find("{\"sent\":"), std::string::npos) << bare;
+  for (const char* member : {"sent", "relayHeard", "asked", "answered"}) {
+    EXPECT_NE(bare.find(std::string("\"") + member + "\":"), std::string::npos) << member << " is not in " << bare;
+  }
 }
 
 TEST(WaitingFixtures, NoneOfThemIsInTheCopiedTreeOrItsManifest) {

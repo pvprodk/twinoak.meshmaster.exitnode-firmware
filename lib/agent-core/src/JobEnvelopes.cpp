@@ -623,6 +623,40 @@ size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
     w.key("login");
     w.string(r.login);
   }
+  // **The way back this job told, and where its hops came from** (task p1.34-99), last but one:
+  // `pathUsed` above is the way out and this is the way home, in the order travelled and never
+  // reversed. The two are written **together or not at all** - a `pathHome` with no
+  // `pathHomeFrom` is a 400 - so the one flag writes both, and an empty array with the word is a
+  // way back of no hops, which a repeater stores as *direct*. A report that set the flag and no
+  // word writes **neither**, for the same reason: `agent/IMesh.h`'s `wayHomeName()` is where the
+  // three words live and this file does not keep a fourth copy of one of them.
+  if (r.hasPathHome && r.pathHomeFrom != nullptr) {
+    w.key("pathHome");
+    w.beginArray();
+    for (int i = 0; i < r.pathHomeCount; i++) {
+      w.comma();
+      w.string(r.pathHome[i]);
+    }
+    w.endArray();
+    w.key("pathHomeFrom");
+    w.string(r.pathHomeFrom);
+  }
+  // **And what the first hop was heard doing with this job's own packets**, last of all (task
+  // p1.34-99). Absent from a job that sent nothing through a hop and from every mesh that does
+  // not listen for a relay, which is what `JobAir::has()` answers.
+  if (r.air.has()) {
+    w.key("air");
+    w.beginObject();
+    w.key("sent");
+    w.integer(r.air.sent);
+    w.key("relayHeard");
+    w.integer(r.air.relayHeard);
+    w.key("asked");
+    w.integer(r.air.asked);
+    w.key("answered");
+    w.integer(r.air.answered);
+    w.endObject();
+  }
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }

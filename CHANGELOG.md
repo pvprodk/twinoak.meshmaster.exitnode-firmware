@@ -36,10 +36,17 @@ disagree.
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
 where they were, and the contract fixtures' manifest commit is unchanged. The
 library is **0.7.16** and reads a repeater's replies against MeshCore
-`companion-v1.19.0` (`a2921870`), as 0.7.15 did. `IMesh` has **three new methods
-with bodies** (`wayHome`, `describeWayHome`, `setClaimWayHome`, below): a mesh
-that overrides none of them behaves exactly as it did. One **free function's**
-signature did move, `mm::writeDiscoverResult`, and it is the only one.
+`companion-v1.19.0` (`a2921870`), as 0.7.15 did. `IMesh` has **four new methods
+with bodies** (`wayHome`, `describeWayHome`, `setClaimWayHome`, `relayHeard`,
+below): a mesh that overrides none of them behaves exactly as it did. One **free
+function's** signature did move, `mm::writeDiscoverResult`, and it is the only
+one. Two **bounds grew**, and neither is one of the four above:
+`mm::ResultBuffer::kCapacityBytes` and `JobRunner::kBodyCap` are 11 264 bytes
+where they were 10 240, because the job's log is 2 048 bytes where it was 1 024
+(task p1.34-99, below) and a result carrying the widest `data` this library
+writes beside a full log must still fit rather than be refused whole. A consumer
+that holds either number in a `static_assert` of its own reads one kilobyte more
+of static RAM; nothing of the wire moves for it.
 
 And **two envelope members, additive, and one behaviour that is not**
 (task p1.33-96):
@@ -153,6 +160,51 @@ free function whose signature moved** (task p1.34-98):
   holds the path that really went out rather than the claim's own, so a claim
   whose `path.home` changes earns one more packet and one whose `home` is the
   same earns none.
+
+And **three envelope members and one interface method, all additive — and a job's
+log of two kilobytes** (task p1.34-99):
+
+- **`JobReport::pathHome`, `pathHomeFrom` and `air`** — a job that told a way
+  back now says which way back it told, and a job that sent through a hop says
+  what it heard of its own packets
+  ([`docs/library.md`](docs/library.md) §3.9). `pathHome` is the hops in the order
+  travelled and `pathHomeFrom` is `reversed`, `flood` or `claim`; the two are
+  **stored together or not at all**. `air` is `mm::JobAir`
+  (`{sent, relayHeard, asked, answered}`), the packets sent direct through one hop
+  or more with the ways back among them, those this exit node then heard its first
+  hop send on, those that expect an answer, and the answers that came. All three
+  are left out of the wire when there is nothing to say, so a consumer that
+  neither sets nor reads them posts the bytes it posted before; `JobReport` gained
+  five members at the end of the struct, each with a default, and
+  `mm::JobAir` is the one new type (`agent/JobEnvelopes.h`).
+- **One new method of `IMesh`, with a body**: `relayHeard(AirSend)`, answering a
+  `mm::IMesh::RelayHeard` (`listened`, `heard`, `afterMs`). Two sends at most are
+  asked about, `AirSend::WayBack` and `AirSend::Command`, which is every send the
+  library has in flight at once; the **window** is the library's, so an
+  implementation keeps a time and never a verdict. A mesh that does not override
+  it answers *not watched*, and every job of it carries no `air` at all - which is
+  what the repeater-v2 unit's Walter and a host's own mesh are. `MeshReply` gained
+  `home` and `homeLen`, the hops a **flooded** reply itself came home by, read for
+  the job's log and nothing else; a mesh that leaves them 0 logs what it logged
+  before. The new free symbol is `mm::kWayBackRelayWindowMs` (5 000), the one
+  window the library chooses rather than being given.
+- **The job's log is 2 048 bytes** where it was 1 024 (`mm::JobLog`,
+  `mm::kMaxJobLogChars`), because naming the hops at every send is what had
+  already cost a job of 17 December its beginning: whole entries fall off the
+  front of a full log, and the beginning is what falls. The two bounds that moved
+  with it are in the paragraph above. `JobLog::add` also **drops the front rather
+  than cut the newest entry in half**: it measures the line first, and where it
+  will not fit and there is a front to drop, the front goes. *Whole entries go,
+  not bytes* was only ever true of the oldest line before this; a 22-transaction
+  read whose last line was half a sentence is what it was not true of. An entry
+  longer than half the buffer is still cut at the end, because there is nothing
+  better to do with it.
+- **What changes on the air: nothing.** The listening is evidence only - nothing
+  waits, is sent again or fails because a relay was or was not heard, and no
+  packet is sent for it: a direct packet's hop takes itself off the front of the
+  path and sends the rest on, so the frame is one the radio already takes in. What
+  changes is the job's **log**, which now names the hops of the way back and of
+  every send and says at each whether the hop was heard with it.
 
 ## v0.7.15
 

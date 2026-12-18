@@ -248,6 +248,103 @@ TEST(JobResultReport, TheSameInputMakesTheDotNetFixtureByteForByte) {
   EXPECT_EQ(std::string(out, len), fixture("JobResultReport"));
 }
 
+// **The three members of a job's paths**, byte for byte (task p1.34-99; meshmaster.dk's task
+// p4.65-297): `pathHome` and `pathHomeFrom`, the way back the job told and where its hops came
+// from, and `air`, what it sent through a hop and what came back. All three are **absent by
+// contract** - every result written before this task is byte for byte what it was, which the test
+// above is - so the sample they live on is a file of its own, as `JobResultReportAtGuest.json` is
+// for `loggedInAs`. They are the envelope's **last** members, after the log and after every
+// optional one, because that is where `JobResultReport`'s own parameter order ends.
+TEST(JobResultReport, ThePathsOfAJobMakeTheFixtureByteForByte) {
+  const char* path[] = {"a1", "7f"};
+  const char* home[] = {"6933"};
+  mm::JobReport r;
+  r.clientId = "e7ca";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-09-18T10:00:05Z");
+  r.finishedAt = at("2026-09-18T10:00:09Z");
+  r.hasPathUsed = true;
+  r.pathUsed = path;
+  r.pathCount = 2;
+  r.hasHops = true;
+  r.hops = 2;
+  r.hasRttMs = true;
+  r.rttMs = 4210;
+  r.transactions = 2;
+  r.data = kSampleStatusJson;
+  r.log =
+      "login (guest) try 1: ok; way back 6933 (flood), 1435 ms to clear; status req 1 try (direct via 6933, relayed); "
+      "4.2 s";
+  r.hasPathHome = true;
+  r.pathHome = home;
+  r.pathHomeCount = 1;
+  r.pathHomeFrom = "flood";
+  r.air.sent = 12;
+  r.air.relayHeard = 10;
+  r.air.asked = 7;
+  r.air.answered = 1;
+
+  char out[1024];
+  const std::size_t len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_EQ(std::string(out, len), fixtureAhead("JobResultReportPaths"));
+
+  // And `air` is nested **verbatim**: `JobAir.json` is the member as a record of its own, the way
+  // `RegionLoadReport.json` is, and the result carries those bytes and not a second rendering of
+  // the same four numbers.
+  EXPECT_NE(std::string(out, len).find("\"air\":" + fixtureAhead("JobAir")), std::string::npos)
+      << std::string(out, len);
+}
+
+// **A job that told no way back carries none of the three**, and one that told a way back of no
+// hops carries the pair with an empty array: the two members are stored together or not at all
+// (the contract), so `pathHomeFrom` is never written without `pathHome` beside it. `air` is its
+// own question - a job can tell a way back along hops nobody listened for - and is absent until
+// something was sent through a hop.
+TEST(JobResultReport, TheTwoMembersAreWrittenTogetherOrNotAtAllAndTheAirIsItsOwnQuestion) {
+  mm::JobReport r;
+  r.clientId = "e7c1";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-09-18T10:00:05Z");
+  r.finishedAt = at("2026-09-18T10:00:09Z");
+  r.transactions = 1;
+  r.log = "a job that told no way back";
+
+  char out[1024];
+  std::size_t len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  for (const char* member : {"pathHome", "pathHomeFrom", "air"}) {
+    EXPECT_EQ(std::string(out, len).find(std::string("\"") + member + "\":"), std::string::npos)
+        << member << " is written for a job that told no way back: " << std::string(out, len);
+  }
+
+  // A way back of no hops - a direct neighbour's empty path - is a way back all the same.
+  r.hasPathHome = true;
+  r.pathHome = nullptr;
+  r.pathHomeCount = 0;
+  r.pathHomeFrom = "reversed";
+  len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_NE(std::string(out, len).find("\"pathHome\":[],\"pathHomeFrom\":\"reversed\""), std::string::npos)
+      << std::string(out, len);
+  EXPECT_EQ(std::string(out, len).find("\"air\":"), std::string::npos)
+      << "nothing was sent through a hop: " << std::string(out, len);
+
+  // And `air` on its own, with no way back told at all: the two questions are not one.
+  r.hasPathHome = false;
+  r.pathHomeFrom = nullptr;
+  r.air.sent = 3;
+  r.air.relayHeard = 3;
+  r.air.asked = 2;
+  r.air.answered = 2;
+  len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_EQ(std::string(out, len).find("\"pathHome\""), std::string::npos) << std::string(out, len);
+  EXPECT_NE(std::string(out, len).find("\"air\":{\"sent\":3,\"relayHeard\":3,\"asked\":2,\"answered\":2}"),
+            std::string::npos)
+      << std::string(out, len);
+}
+
 // **A read a guest login served**, byte for byte (meshmaster.dk's task p4.30-180): the
 // `neighbours` of an `acl`-class job whose login was answered at guest, which ran all the same
 // and reports `ok` with the data and the tier. `loggedInAs` is the envelope's **last** member, as
@@ -428,23 +525,29 @@ TEST(DiscoverResult, NoPathAndNoLoginIsAnEmptyObject) {
 // puts one, so the member is written after `hops`, `source` and `learnedAt` and not beside `hops`.
 // `hasHome` false leaves it out - every reply that did not come flooded - and an **empty** array
 // is a reply heard with no hop between, which is a way home and not the absence of one.
+//
+// The sample is `DiscoverResultHome.json`, which is the server's own **named second sample** and
+// not `DiscoverResult.json` with the member appended: the hops, the clock and the tier are all its
+// own. Task p1.34-98 had guessed the other shape, under a name of its own, and task p1.34-99 read
+// the generated bytes off that repository's `master` and corrected this
+// (`tests/fixtures/contracts-ahead/README.md`).
 TEST(DiscoverResult, TheWayHomeIsLastOfTheRecordAndAbsentWhereNoFloodProvedOne) {
-  const char* hops[] = {"a1", "7f"};
-  const char* home[] = {"7f", "a1"};
+  const char* hops[] = {"6933", "89b8"};
+  const char* home[] = {"89b8", "6933"};
   char out[256];
   std::size_t len = mm::writeDiscoverResult(true, hops, 2, true, home, 2, mm::kPathSourceLogin,
-                                            at("2026-09-18T10:12:00Z"), "admin", out, sizeof out);
+                                            at("2026-12-17T14:08:00Z"), "admin", out, sizeof out);
   ASSERT_GT(len, 0u);
-  EXPECT_EQ(std::string(out, len), fixtureAhead("DiscoverResultPathHome"));
+  EXPECT_EQ(std::string(out, len), fixtureAhead("DiscoverResultHome"));
 
   // The same reply heard with no hop between.
   len = mm::writeDiscoverResult(true, hops, 2, true, nullptr, 0, nullptr, 0, nullptr, out, sizeof out);
-  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"a1\",\"7f\"],\"home\":[]}}");
+  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"6933\",\"89b8\"],\"home\":[]}}");
 
   // And a reply that did not come flooded: the member is absent, which is what every result of
   // this firmware carried before this task.
   len = mm::writeDiscoverResult(true, hops, 2, false, home, 2, nullptr, 0, nullptr, out, sizeof out);
-  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"a1\",\"7f\"]}}");
+  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"6933\",\"89b8\"]}}");
 }
 
 // AclSetResult(string PublicKey, int Level, bool Confirmed, string? Reply), byte for byte.

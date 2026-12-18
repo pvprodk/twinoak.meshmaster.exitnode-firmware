@@ -90,6 +90,8 @@
 // answer: trace                 cite: fixture trace-data.hex
 // answer: trace                 cite: fw companion-v1.19.0 a2921870 src/Mesh.cpp:42-67 Mesh::onRecvPacket -- a TRACE states its hash size as an exponent in the flags byte and carries one SNR a hop, the final one measured on the packet home
 // answer: discovery             cite: fw companion-v1.19.0 a2921870 examples/companion_radio/MyMesh.cpp:1642-1670 MyMesh::handleCmdFrame -- path discovery is a flooded base-telemetry request, so what answers it is the telemetry reply and a path return
+// answer: relay-heard           cite: fw companion-v1.19.0 a2921870 src/Packet.cpp:41-50 Packet::calculatePacketHash -- the hash is SHA-256 over the payload type and the payload and nothing else: the header, the path byte and the hops are all outside it, so the copy a hop forwards hashes the same as the packet we sent it. That is the whole of why a relay can be heard at all - the exit node keeps the hash of what it sent direct and listens for a frame that hashes to it (task p1.34-99)
+// answer: relay-heard           cite: fw companion-v1.19.0 a2921870 src/Dispatcher.cpp:219-240 Dispatcher::checkRecv -- every frame the radio takes reaches onRecvPacket, forwarded copies included: a direct packet's hop pops itself off the front of the path and sends the rest on, and a node in earshot of that hop takes the frame like any other. Nothing upstream filters it out, so the listening is a reading of what already arrives and costs no extra receive
 // answer: flood-scope           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:684-695 MyMesh::onRecvPacket -- a scoped flood is matched against the region map and an unscoped one against the wildcard, and a flood with no region behind it is forwarded by nobody (allowPacketForward, same file 434-443)
 //
 // ---- end of the manifest ---------------------------------------------------------------------
@@ -438,6 +440,34 @@ class FakeMesh : public mm::IMesh {
   // and the longest a hop may hold it before it retransmits it); this fake has no radio, so it is
   // a figure like its latencies above.
   void setWayBackClearMs(uint32_t perHopMs) { wayBackClearMs_ = perHopMs; }
+  // **What the first hop is heard doing with each packet this mesh sends direct through it**
+  // (task p1.34-99). An exit node hears its own first hop relay a packet on, because that hop's
+  // radio is the one it is in earshot of; this fake has no radio, so a test says what the hop did.
+  //
+  // **Off until a test turns it on**: a mesh that does not listen answers `listened` false and its
+  // jobs carry no `air` at all, which is what a host's mesh and the repeater-v2 unit's Walter are,
+  // and what every test written before this task still sees - the same result bytes and the same
+  // log.
+  //
+  // The answers are read **one per such send**, the ways back among them and in the order they
+  // went out, and the **last** one stands for every send after it: so "every one of them was
+  // relayed" is one call and "the first six of seven" is one list. `afterMs` is how long after the
+  // send the relay was heard, which the library holds against its own window - the wait for the
+  // send's answer, or five seconds for a way back.
+  struct Relay {
+    bool heard = true;
+    uint32_t afterMs = 0;
+  };
+  void theFirstHopRelays(std::vector<Relay> answers) {
+    listensForRelay_ = true;
+    relayAnswers_ = std::move(answers);
+    relayNext_ = 0;
+  }
+  // Every packet through a hop relayed, heard `afterMs` after it went.
+  void theFirstHopRelaysEverything(uint32_t afterMs = 0) { theFirstHopRelays({Relay{true, afterMs}}); }
+  // This mesh listens and hears nothing at all: the hop is deaf, or the packet never reached it.
+  void theFirstHopIsNeverHeard() { theFirstHopRelays({Relay{false, 0}}); }
+
   // **This mesh tells no way back at all**: `tellTheWayBack` answers exactly what the default on
   // `mm::IMesh` answers, which is what a host's mesh and the repeater-v2 unit's Walter are. The
   // mesh every test but one runs against *does* tell one, because the board does.
@@ -649,6 +679,9 @@ class FakeMesh : public mm::IMesh {
     homePath_.clear();
     homePathLen_ = 0;
     homeFrom_ = mm::WayHome::Reversed;
+    // The relay listener is one job's too (task p1.34-99): a frame carrying a packet of the job
+    // that has ended says nothing about the next one.
+    for (RelayWatch& watch : relayWatch_) watch = RelayWatch();
     pending_ = Pending();
     // No job in flight: a reply still on its way home belongs to a job that is over, and this
     // mesh releases a response from anybody between jobs (IMesh::endJob).
@@ -693,6 +726,18 @@ class FakeMesh : public mm::IMesh {
     }
     return n;
   }
+  // **What the first hop was heard doing with one send** (task p1.34-99), as `AgentMesh` answers
+  // it from the hashes it keeps: whether this mesh watched that send at all, whether a frame
+  // carrying its own packet came back, and how long after. The window is the library's.
+  RelayHeard relayHeard(AirSend which) const override {
+    const RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+    RelayHeard out;
+    out.listened = watch.armed;
+    out.heard = watch.heard;
+    out.afterMs = watch.afterMs;
+    return out;
+  }
+
   void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) override {
     if (hashes == nullptr || hashSize < 1 || hashSize > 3 || hopCount > 63) return;
     if (static_cast<size_t>(hopCount) * hashSize > mm::kWayBackPathBytes) return;
@@ -756,6 +801,7 @@ class FakeMesh : public mm::IMesh {
     out.how = WayBack::How::Told;
     counters_.tx++;
     frames_.push_back("wayback");
+    armRelay(mm::IMesh::AirSend::WayBack);
     if (lostWaysBack_ > 0) {
       lostWaysBack_--;  // the packet lost on the air: no out_path is written
     } else if (addressed()) {
@@ -1025,6 +1071,31 @@ class FakeMesh : public mm::IMesh {
     return lastRepeaterUnique_ = repeaterNow_;
   }
 
+  // The next answer of `theFirstHopRelays`, the last one repeating for ever (task p1.34-99).
+  Relay nextRelayAnswer() {
+    if (relayAnswers_.empty()) return Relay{false, 0};
+    const size_t i = relayNext_ < relayAnswers_.size() ? relayNext_ : relayAnswers_.size() - 1;
+    relayNext_++;
+    return relayAnswers_[i];
+  }
+
+  // Arm one slot for the packet about to go out. A send that floods or goes to a pair of no hops
+  // arms nothing: there is no hop to hear it.
+  //
+  // answer: relay-heard - on a board this is the hash of the packet being kept and a frame later
+  // hashing to it; here it is the test's own word for what the hop did, because this fake has no
+  // radio and hashes nothing. What makes the board's half sound is that the hash covers the
+  // payload and not the path, so the forwarded copy matches - and that is the citation above.
+  void armRelay(mm::IMesh::AirSend which) {
+    if (!listensForRelay_ || !havePath_ || (outPathLen_ & 63) == 0) return;
+    RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+    watch = RelayWatch();
+    const Relay answer = nextRelayAnswer();
+    watch.armed = true;
+    watch.heard = answer.heard;
+    watch.afterMs = answer.afterMs;
+  }
+
   bool note(Send::Kind kind, uint32_t tag, bool alwaysFlood = false, bool alwaysDirect = false) {
     Send s;
     s.kind = kind;
@@ -1043,6 +1114,9 @@ class FakeMesh : public mm::IMesh {
     sends_.push_back(s);
     frames_.push_back(s.kindName());
     counters_.tx++;
+    // **What the air hears of this one** (task p1.34-99): the command's slot, which is the second
+    // of the two a job may hold - the way back before it took the first.
+    if (s.direct) armRelay(mm::IMesh::AirSend::Command);
     return s.direct;
   }
 
@@ -1166,12 +1240,44 @@ class FakeMesh : public mm::IMesh {
     return client != nullptr && client->hasOutPath ? mm::ReplyRoute::Direct : mm::ReplyRoute::Flood;
   }
 
+  // **The hops a flooded reply came home by**, on the reply itself (task p1.34-99,
+  // `MeshReply::home`): a flooded packet arrives carrying its own path, appended one hop at a time
+  // in the order travelled. A direct reply has had each hop take itself off the front and names
+  // none, which is `homeLen` 0.
+  //
+  // Which hops: the ones a test named with `setFloodReplyCameHomeBy`, and otherwise this is the
+  // **symmetric** repeater and they are the way out reversed - the way out being the path this job
+  // holds, or the one a flooded reply is about to teach.
+  void noteReplyHome(mm::MeshReply& reply) const {
+    if (reply.route != mm::ReplyRoute::Flood) return;
+    std::vector<uint8_t> home;
+    uint8_t size = 0;
+    if (floodHomeSet_) {
+      home = floodHome_;
+      size = floodHomeSize_;
+    } else if (havePath_ && (outPathLen_ & 63) > 0) {
+      size = static_cast<uint8_t>((outPathLen_ >> 6) + 1);
+      for (size_t i = outPath_.size(); i >= size; i -= size) {
+        for (size_t b = 0; b < size; b++) home.push_back(outPath_[i - size + b]);
+      }
+    } else if (!returnPath_.empty() && returnPathSize_ > 0) {
+      size = returnPathSize_;
+      for (size_t i = returnPath_.size(); i >= size; i -= size) {
+        for (size_t b = 0; b < size; b++) home.push_back(returnPath_[i - size + b]);
+      }
+    }
+    if (home.empty() || size == 0 || home.size() > sizeof reply.home) return;
+    std::memcpy(reply.home, home.data(), home.size());
+    reply.homeLen = static_cast<uint8_t>(((size - 1) << 6) | (home.size() / size));
+  }
+
   void arm(Pending p) {
     if (!p.has) {
       pending_ = Pending();
       return;
     }
     p.reply.route = replyRouteNow(p.reply);
+    noteReplyHome(p.reply);
     // A way back the test has declared dead: the repeater sends the reply along it and it never
     // arrives, which from here is the same silence being off the air is.
     if (wayBackDead_ && p.reply.route == mm::ReplyRoute::Direct && p.reply.kind != mm::MeshReply::Kind::Trace) {
@@ -1663,6 +1769,20 @@ class FakeMesh : public mm::IMesh {
   std::vector<uint8_t> homePath_;
   uint8_t homePathLen_ = 0;
   mm::WayHome homeFrom_ = mm::WayHome::Reversed;
+
+  // **The relay listener** (task p1.34-99): one slot per `IMesh::AirSend`, armed by a send that
+  // went out direct through a hop and cleared by `endJob`, exactly as `AgentMesh`'s are. `armed`
+  // false is a send nothing was watched for - a flood, a pair of no hops, and every send at all
+  // while `listensForRelay_` is off, which is the default.
+  struct RelayWatch {
+    bool armed = false;
+    bool heard = false;
+    uint32_t afterMs = 0;
+  };
+  RelayWatch relayWatch_[2];
+  bool listensForRelay_ = false;
+  std::vector<Relay> relayAnswers_;
+  size_t relayNext_ = 0;
   mm::MeshReply reply_;
   Pending pending_;
   // The replies that missed their own request's wait and are still on their way home.
