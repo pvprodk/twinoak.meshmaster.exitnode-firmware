@@ -1573,6 +1573,159 @@ TEST(ConsoleLogBytes, TheTextIsBoundedByItsLengthAndEscapedAndABodyThatWillNotFi
       << "a body that will not fit is 0, which is what tells a board to send fewer lines";
 }
 
+// ---- a job on the access list (task p1.33-97) ------------------------------------------------
+
+// The heartbeat's member, byte for byte against the waiting fixture: `true` and **last of all**,
+// after the console. The fixture is meshmaster.dk's thirteen job types, so the one type this
+// firmware has that its `master` does not is put back the way every heartbeat test here does it.
+TEST(AccessList, TheSameInputMakesTheWaitingFixtureByteForByte) {
+  std::string fixture = readWaitingFixture("AgentHeartbeatAccessList.json");
+  ASSERT_FALSE(fixture.empty()) << "tests/fixtures/contracts-ahead/AgentHeartbeatAccessList.json is missing";
+  {
+    const std::string last = "\"reboot\"]";
+    const size_t at = fixture.find(last);
+    ASSERT_NE(at, std::string::npos);
+    fixture = fixture.replace(at, last.size(), "\"reboot\",\"route.flood\"]");
+  }
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.hasNextCheckInS = true;
+  hb.nextCheckInS = 3600;
+  hb.hasMaxTransactionsThisWake = true;
+  hb.maxTransactionsThisWake = 12;
+  hb.accessList = true;
+  EXPECT_EQ(fixture, heartbeatJson(hb));
+}
+
+// `true` or nothing at all, never `false`: one shape on the wire, and an exit node that says
+// nothing writes the heartbeat it wrote before this member existed - byte for byte.
+TEST(AccessList, AnAgentThatSaysNothingWritesTheHeartbeatItWroteBefore) {
+  const std::string noWake = heartbeatFixture("AgentHeartbeatNoWake.json");
+  ASSERT_FALSE(noWake.empty());
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  EXPECT_FALSE(hb.accessList) << "the default is to say nothing";
+  const std::string json = heartbeatJson(hb);
+  EXPECT_EQ(noWake, json);
+  EXPECT_EQ(std::string::npos, json.find("accessList"));
+}
+
+// And it is the heartbeat's **last** member, after the console: a board that is an observer with a
+// scope, an update in hand, settings of its own, a console it answers for and an access list it
+// can run a job on writes all six, in the record's order.
+TEST(AccessList, TheMemberIsTheLastOfTheHeartbeat) {
+  mm::HeartbeatFlood flood;
+  flood.scope = "dk";
+  mm::HeartbeatUpdate update;
+  update.table = "two";
+  mm::HeartbeatSettings settings;
+  settings.revision = "7";
+  const char* const commands[] = {"status"};
+  mm::HeartbeatConsole console;
+  console.commands = commands;
+  console.commandCount = 1;
+
+  const mm::ErrorCounter errors[] = {{"uplink", 0}};
+  mm::Heartbeat hb = theFixturesSample(errors, 1);
+  hb.flood = &flood;
+  hb.update = &update;
+  hb.settings = &settings;
+  hb.console = &console;
+  hb.accessList = true;
+  const std::string json = heartbeatJson(hb);
+  const size_t atConsole = json.find("\"console\"");
+  const size_t atAccessList = json.find("\"accessList\"");
+  ASSERT_NE(std::string::npos, atConsole);
+  ASSERT_NE(std::string::npos, atAccessList);
+  EXPECT_LT(atConsole, atAccessList);
+  EXPECT_NE(std::string::npos, json.find("\"accessList\":true}"));
+  EXPECT_EQ(json.size() - 1, json.rfind('}'));
+}
+
+// The level each type needs on the repeater's own access list, which is the server's
+// `AccessListJobs.LevelNeeded` read off `MyMesh` at the pin: the three reads need any entry, the
+// five console lines need admin, and the six that are never sent without a login need nothing
+// because they are never asked.
+TEST(AccessList, TheLevelEachTypeNeedsIsTheServersTable) {
+  for (const char* type : {"status", "telemetry", "neighbours"}) {
+    EXPECT_EQ(mm::kPermReadOnly, mm::levelNeededOnTheEntry(type)) << type;
+  }
+  for (const char* type : {"config.read", "config.apply", "cli", "advert.request", "reboot"}) {
+    EXPECT_EQ(mm::kPermAdmin, mm::levelNeededOnTheEntry(type)) << type;
+  }
+  for (const char* type : {"acl.set", "password.set", "clock.sync", "discover", "route.flood", "trace"}) {
+    EXPECT_EQ(0u, mm::levelNeededOnTheEntry(type)) << type;
+  }
+  EXPECT_EQ(0u, mm::levelNeededOnTheEntry("a.type.nobody.has"));
+  EXPECT_EQ(0u, mm::levelNeededOnTheEntry(nullptr));
+}
+
+// The claim's member, and the level beside it: `none` is read, any other word is read as absent,
+// and the word alone is not enough - the level the claim carries has to meet what the type needs.
+TEST(AccessList, TheClaimsWordIsReadAndTheLevelBesideItIsWeighed) {
+  const auto claim = [](const char* type, const char* word, bool hasLevel, int level) {
+    mm::ClaimedJob job;
+    std::snprintf(job.type, sizeof job.type, "%s", type);
+    job.loginNone = word != nullptr && std::strcmp(word, "none") == 0;
+    job.hasAclLevel = hasLevel;
+    job.aclLevel = level;
+    return job;
+  };
+
+  // A claim that said nothing is every claim before this task.
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", nullptr, true, 3)));
+  // A `status` at any level an entry can be granted at.
+  EXPECT_TRUE(mm::entryMeetsTheNeed(claim("status", "none", true, 1)));
+  EXPECT_TRUE(mm::entryMeetsTheNeed(claim("telemetry", "none", true, 2)));
+  EXPECT_TRUE(mm::entryMeetsTheNeed(claim("neighbours", "none", true, 3)));
+  // A console line at admin, and at nothing below it.
+  EXPECT_TRUE(mm::entryMeetsTheNeed(claim("cli", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("cli", "none", true, 2)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("config.apply", "none", true, 1)));
+  // A level of 0 is *this key should hold nothing* and meets nothing at all, and a claim with no
+  // level meets nothing either.
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", "none", true, 0)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", "none", false, 3)));
+  // A type that is never sent without a login, whatever the claim says.
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("acl.set", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("clock.sync", "none", true, 3)));
+}
+
+// The result's member, last of all and after `regionLoad`: the two words, and nothing at all for
+// a job that logged in as before - which is every result of every exit node until one says
+// `accessList`.
+TEST(AccessList, TheResultsWordIsLastAndAbsentFromAJobThatLoggedIn) {
+  mm::JobReport r;
+  r.clientId = "e7c8";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = 1790000000u;
+  r.finishedAt = 1790000004u;
+  r.transactions = 1;
+
+  char out[1024];
+  size_t n = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(n, 0u);
+  EXPECT_EQ(std::string::npos, std::string(out, n).find("\"login\""));
+
+  r.login = mm::kJobLoginNone;
+  n = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(n, 0u);
+  EXPECT_NE(std::string::npos, std::string(out, n).find(",\"login\":\"none\"}"));
+
+  // After `regionLoad`, which was the last member before this task.
+  r.login = mm::kJobLoginAfterSilence;
+  r.regionLoad.closed(1, true, 7);
+  n = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(n, 0u);
+  const std::string json(out, n);
+  const size_t atRegion = json.find("\"regionLoad\"");
+  const size_t atLogin = json.find("\"login\"");
+  ASSERT_NE(std::string::npos, atRegion);
+  ASSERT_NE(std::string::npos, atLogin);
+  EXPECT_LT(atRegion, atLogin);
+  EXPECT_NE(std::string::npos, json.find(",\"login\":\"afterSilence\"}"));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

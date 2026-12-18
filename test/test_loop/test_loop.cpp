@@ -170,6 +170,33 @@ std::vector<uint8_t> versionOneImage(long long jobId, const std::string& body, c
   return img;
 }
 
+// **This board says `accessList` at every heartbeat** (task p1.33-97): its runner can run a job
+// the server marks `login: none`, so `fillHeartbeat` sets the member and every heartbeat below
+// carries it **last of all**, after the observer, the update, the settings and the console. No
+// fixture of the copied tree has that member yet - `AgentHeartbeatAccessList.json` waits in
+// `tests/fixtures/contracts-ahead/` and is `AgentHeartbeat.json` with the member appended, which
+// `test_contract_fixtures` holds to the byte. `followsShapeOf` reads member **names**, so the
+// shape to hold one of this board's heartbeats against is the fixture's with that name at the end.
+std::string withTheAccessList(std::string fixture) {
+  const std::size_t end = fixture.find_last_of('}');
+  EXPECT_NE(end, std::string::npos) << fixture;
+  if (end != std::string::npos) fixture.insert(end, ",\"accessList\":true");
+  return fixture;
+}
+
+// The same member, taken off a heartbeat's member list: the four tests that say *this provider's
+// member is the record's last* are about the member before it, and the access list is behind them
+// all. Taking it off both sides leaves each of those rules exactly the rule it was.
+std::vector<std::string> membersLessTheAccessList(const std::string& heartbeat) {
+  std::vector<std::string> members = fake::keysOf(heartbeat);
+  EXPECT_FALSE(members.empty()) << heartbeat;
+  if (!members.empty()) {
+    EXPECT_EQ(members.back(), "accessList") << "the access list is the heartbeat's last member: " << heartbeat;
+    members.pop_back();
+  }
+  return members;
+}
+
 std::string memberOf(const std::string& json, const std::string& key) {
   const std::string needle = "\"" + key + "\":";
   const size_t found = json.find(needle);
@@ -467,7 +494,7 @@ TEST_F(LoopTest, TheHeartbeatsBodyIsTheContractsShapeAndThisBoardsIdentity) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
 
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_NE(hb.find("\"transport\":\"onboard\""), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"agentVersion\":\"0.2.0\""), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"board\":\"heltec_v3\""), std::string::npos) << hb;
@@ -524,7 +551,7 @@ TEST_F(LoopTest, AConsumerSaysWhatItsTransportIsAndTheHeartbeatCarriesIt) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
 
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_NE(hb.find("\"agentVersion\":\"0.2.0\",\"transport\":\"native\",\"at\":"), std::string::npos) << hb;
   EXPECT_EQ(hb.find("onboard"), std::string::npos) << hb;
 }
@@ -846,7 +873,7 @@ TEST_F(LoopTest, TheWakesHeartbeatCarriesTheIntentAndTheReplysIntervalIsTheAccep
   const std::string hb = server.heartbeats()[0];
   EXPECT_NE(hb.find("\"nextCheckInS\":3600"), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"maxTransactionsThisWake\":6"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_EQ(report.acceptedIntervalS, 900) << "the accepted proposal, and never 30 or 120";
 }
 
@@ -987,7 +1014,7 @@ TEST_F(LoopTest, AHeartbeatWithNoObserverProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("observer"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 }
 
 TEST_F(LoopTest, AProvidersObjectGoesIntoTheHeartbeatAndIsAskedAgainAtEachOne) {
@@ -1003,7 +1030,7 @@ TEST_F(LoopTest, AProvidersObjectGoesIntoTheHeartbeatAndIsAskedAgainAtEachOne) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(provider.asked, 1) << "asked once per heartbeat, and only at a heartbeat";
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatObserver"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatObserver")))) << hb;
   const std::string observer = memberOf(hb, "observer");
   EXPECT_NE(observer.find("\"iata\":\"AAR\""), std::string::npos) << observer;
   EXPECT_NE(observer.find("\"slot\":1"), std::string::npos) << observer;
@@ -1046,11 +1073,11 @@ TEST_F(LoopTest, AProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse) {
   // And nothing else of the body moved: the same members in the same order, less the one. The
   // values cannot be compared - `at` is a later second and the counters are a later reading -
   // but a field that appeared or moved with the observer would show up here.
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "observer") << "the observer is the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1130,7 +1157,7 @@ TEST_F(LoopTest, AHeartbeatWithNoUpdateProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("update"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 
   // And a reply that carries an ask is read by nobody and breaks nothing: a consumer that cannot
   // be updated takes the rest of the reply as it always did.
@@ -1208,11 +1235,11 @@ TEST_F(LoopTest, AnUpdateProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse
   EXPECT_EQ(without.find("update"), std::string::npos) << without;
   EXPECT_EQ(provider.answered, 1) << "a heartbeat that carried no member is not handed back";
 
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "update") << "the update is the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // Deliverable 6: the result goes out at each heartbeat's turn until the server takes it.
@@ -1414,7 +1441,7 @@ TEST_F(LoopTest, AHeartbeatWithNoSettingsProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("settings"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 
   // And a reply that carries the member - which this server would never send such a board - is
   // read by nobody and breaks nothing: the rest of the reply is taken as it always was.
@@ -1495,11 +1522,11 @@ TEST_F(LoopTest, ASettingsProviderThatSaysNoLeavesTheMemberOutAndMovesNothingEls
   const std::string without = server.heartbeats()[1];
   EXPECT_EQ(without.find("settings"), std::string::npos) << without;
 
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "settings") << "the settings are the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // Deliverable 6: the report goes out when the reply wants one, and not again once the server has
@@ -1928,7 +1955,7 @@ TEST_F(LoopTest, AHeartbeatWithNoConsoleProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("console"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 
   // And a reply that carries an ask - which this server would never send such a board - is read by
   // nobody and breaks nothing: the rest of the reply is taken as it always was.
@@ -2005,11 +2032,11 @@ TEST_F(LoopTest, AConsoleProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse
   const std::string without = server.heartbeats()[1];
   EXPECT_EQ(without.find("console"), std::string::npos) << without;
 
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "console") << "the console is the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // A provider that answers with no commands writes the member all the same: an empty list is a

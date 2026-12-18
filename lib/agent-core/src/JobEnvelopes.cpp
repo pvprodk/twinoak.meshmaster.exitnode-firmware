@@ -152,6 +152,33 @@ bool guestIsEnough(const char* type, CredentialClass credentialClass, uint8_t gr
          (grantedRole & kPermRoleMask) == kPermGuest;
 }
 
+// The server's `AccessListJobs.LevelNeeded`, which is a reading of `MyMesh` at the pin: the three
+// reads need an entry at any level, the five console lines need admin, and everything else is
+// never sent without a login (agent/JobEnvelopes.h has the reason for each).
+uint8_t levelNeededOnTheEntry(const char* type) {
+  if (type == nullptr) return 0;
+  if (std::strcmp(type, "status") == 0 || std::strcmp(type, "telemetry") == 0 ||
+      std::strcmp(type, "neighbours") == 0) {
+    return kPermReadOnly;
+  }
+  if (std::strcmp(type, "config.read") == 0 || std::strcmp(type, "config.apply") == 0 ||
+      std::strcmp(type, "cli") == 0 || std::strcmp(type, "advert.request") == 0 ||
+      std::strcmp(type, "reboot") == 0) {
+    return kPermAdmin;
+  }
+  return 0;
+}
+
+bool entryMeetsTheNeed(const ClaimedJob& job) {
+  if (!job.loginNone) return false;
+  const uint8_t needed = levelNeededOnTheEntry(job.type);
+  if (needed == 0) return false;
+  if (!job.hasAclLevel) return false;
+  // The level as the claim wrote it, compared as a number and not masked: a value above admin is
+  // not a role to fold back into one, and 0 - *this key should hold nothing* - meets nothing.
+  return job.aclLevel >= static_cast<int>(needed);
+}
+
 bool sharesLogin(const ClaimedJob& a, const ClaimedJob& b) {
   if (a.id == b.id) return false;
   for (int i = 0; i < a.groupCount; i++) {
@@ -340,6 +367,13 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
     // false, which is what every claim said before meshmaster.dk's task p4.64-294.
     job.closeRegionLoad = j["closeRegionLoad"] | false;
 
+    // **This job logs in to nobody** (task p1.33-97): `login`, whose one value is `none`. Anything
+    // else - another word, a number, a server that has never heard of the member - is read as
+    // absent, which is the claim every exit node got before this task. Read for every type: what
+    // the word may be said for is the server's business, and what it is obeyed for is
+    // `entryMeetsTheNeed`'s.
+    job.loginNone = std::strcmp(j["login"] | "", kJobLoginNone) == 0;
+
     // The payload, for the two types whose payload says something. Anything else - `{}` for
     // the reads, a record this firmware does not know - is read by nobody.
     JsonObjectConst payload = j["payload"];
@@ -475,6 +509,10 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
 const char kFailedAtLogin[] = "login";
 const char kFailedAtRequest[] = "request";
 
+// The claim's one word and the result's two (task p1.33-97; the server's `JobLogins`).
+const char kJobLoginNone[] = "none";
+const char kJobLoginAfterSilence[] = "afterSilence";
+
 size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
   JsonWriter w(out, cap);
   char when[24];
@@ -562,6 +600,13 @@ size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
       w.integer(r.regionLoad.regions);
     }
     w.endObject();
+  }
+  // **What this job did about logging in**, last of all (task p1.33-97): `none` - no login was
+  // made - or `afterSilence`, the one blank login an unanswered first packet earns. Absent is
+  // *it logged in as before*, which is almost every job.
+  if (r.login != nullptr) {
+    w.key("login");
+    w.string(r.login);
   }
   w.endObject();
   return w.overflowed() ? 0 : w.length();

@@ -72,6 +72,48 @@ And **two envelope members, additive, and one behaviour that is not**
   a `switch` over it in your own tree that covers every case has one more to
   cover, and `-Wswitch` will say so.
 
+And **three envelope members, additive, and a table in RAM** (task p1.33-97):
+
+- **`Heartbeat::accessList`, `ClaimedJob::loginNone` and `JobReport::login`** — a
+  repeater answers a request from **any key its access list holds** with no login
+  at all, and runs a console line from a key that list holds at admin the same
+  way, so meshmaster.dk marks such a claim `login: "none"` and this library then
+  sends the request, or the line, and **nothing before it**
+  ([`docs/library.md`](docs/library.md) §3.11). The heartbeat's `accessList` says
+  the runner can do it (written as `true`, left out when false, and last of all
+  the heartbeat's members); the claim's `login` is read into
+  `ClaimedJob::loginNone`, and **every word but `"none"` — one this release does
+  not know included — is read as *log in as you always did***; the result's
+  `login` says `"none"` or `"afterSilence"` and is absent from every job that
+  logged in. **All three are left out of the wire when there is nothing to say**,
+  so a consumer that neither sets nor reads them posts and parses the bytes it
+  posted and parsed before (`test/test_envelopes`,
+  `test/test_contract_fixtures`), and nothing of its tree stops compiling: three
+  new members at the end of their struct, each with a default.
+- **The new symbols** are `mm::levelNeededOnTheEntry` and `mm::entryMeetsTheNeed`
+  (`agent/JobEnvelopes.h` — the server's own table of what a job type needs on the
+  entry, weighed against the claim's `acl` as a number), `mm::kJobLoginNone` and
+  `mm::kJobLoginAfterSilence`, `mm::blankLoginAtAdmin` (`agent/LoginSequence.h`),
+  and `mm::WayBackTold`, `mm::WayBackStore` and `mm::kWayBackPathCap`
+  (`agent/Sessions.h`). `JobRunner` gained `waysBack()`, and `JobRunner::Context`
+  three fields. **No method of any interface moved**, and nothing of `IMesh` is
+  asked for that §3.9 did not already ask for.
+- **What changes where a login is not made.** `loginMaterialFor` now hands
+  `sendLogin` a **blank** password where the class is `admin`, the claim carries
+  no admin password **and** the claim holds this key at admin on the repeater's
+  access list: that pair used to be `unauthorized` at no transaction, and a
+  blank password from a key the list holds at admin is the admin door there. A
+  job marked `none` whose claim is **short** of what its type needs is
+  `unauthorized` at no transaction instead, with nothing sent. And because a
+  login is what used to tell a repeater the way back, the runner now keeps a
+  table of the last **eight** repeaters told, by key and by path (737 bytes of
+  RAM, printed by `sessions`): such a job tells one only where that table does
+  not already hold its repeater at that path, and a reply that came home flooded
+  takes the row off again. A `none` request nobody answered costs **one** packet
+  more than it did — a blank login that reads this key's level off the entry —
+  and then either one more send, or `unauthorized` with the tier on
+  `loggedInAs`, or `unreachable`.
+
 ## v0.7.15
 
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are

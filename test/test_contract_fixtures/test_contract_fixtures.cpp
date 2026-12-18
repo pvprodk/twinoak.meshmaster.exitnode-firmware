@@ -245,7 +245,7 @@ TEST(ContractFixtures, TheNestedOnesAreHeldVerbatimByTheirEnvelope) {
 // two can be compared byte for byte and a wire the two ends do not agree on is found before any
 // release.
 //
-// **Fifteen wait today**, and the ten before them came across in two syncs - the neighbours result
+// **Nineteen wait today**, and the ten before them came across in two syncs - the neighbours result
 // and the update's five on 19 November (tasks p1.15-56 and p1.15-61), and the four claims and
 // answers of tasks p1.20-69 and p1.20-70 in task p1.25-77's sync, each the same bytes as the line
 // that had waited. A task that writes a waiting fixture adds `{"Name.json", kName}` to `kWaiting`,
@@ -365,6 +365,53 @@ const char kJobResultReportRegionUnanswered[] =
 
 const char kRegionLoadReport[] = "{\"state\":\"closed\",\"tries\":2,\"regions\":7}\n";
 
+// And a job on the access list's four (task p1.33-97; meshmaster.dk's task p4.64-296): the
+// heartbeat member's own heartbeat, the claim's member, and the two words the result's member can
+// carry. Like the region load's five these were **copied** from the generated files beside this
+// clone rather than written here from a task's line - and, like the log's three, off that
+// repository's own **task branch** (`e501057`, 18 December) rather than its `master`, because the
+// two piles ran within a day of each other. So the comparison a waiting fixture waits for is done
+// and these bytes are the contract's own; the sync still has to happen when 296 lands, because a
+// branch is not a contract. The heartbeat is `AgentHeartbeat.json` with the member appended, which
+// is what makes the member an addition to the heartbeat rather than a heartbeat of its own; the
+// claim is **not** `ClaimedJob.json` plus a member, because the pair that earns the word is an
+// `acl` pair at admin and the base fixture's is a guest one.
+const char kAgentHeartbeatAccessList[] =
+    "{\"agentVersion\":\"0.3.1\",\"transport\":\"onboard\",\"at\":\"2026-09-23T14:00:00Z\",\"companio"
+    "nPublicKey\":\"a1b2\",\"companionFirmware\":\"v1.17.1\",\"radio\":{\"freqMHz\":869.618,\"bwKHz\""
+    ":62.5,\"sf\":8,\"cr\":8},\"jobTypes\":[\"status\",\"telemetry\",\"neighbours\",\"config.read\","
+    "\"config.apply\",\"cli\",\"trace\",\"discover\",\"advert.request\",\"clock.sync\",\"password.set"
+    "\",\"acl.set\",\"reboot\"],\"budget\":{\"maxTransactionsPerMinute\":2,\"minGapSeconds\":20},\"co"
+    "mpanionConnected\":true,\"queueDepth\":0,\"errors\":{\"uplink\":0},\"board\":\"heltec_v3\",\"nex"
+    "tCheckInS\":3600,\"maxTransactionsThisWake\":12,\"accessList\":true}\n";
+
+const char kClaimedJobLoginNone[] =
+    "{\"id\":12345,\"type\":\"status\",\"repeater\":{\"id\":17,\"label\":\"Grenaa Chimney #1\",\"publ"
+    "icKey\":\"a1b2\"},\"credentialClass\":\"acl\",\"leaseUntil\":\"2026-09-18T10:02:03Z\",\"timeouts"
+    "\":{\"perHopMs\":8000,\"loginMs\":16000},\"payload\":{},\"credential\":{\"acl\":3},\"path\":{\"h"
+    "ops\":[\"a1\",\"7f\"],\"source\":\"advert\",\"learnedAt\":\"2026-09-18T10:00:00Z\"},\"idempotenc"
+    "yKey\":\"schedule:17:status:2026-09-18T10:00Z\",\"groupWith\":[12346],\"login\":\"none\"}\n";
+
+const char kJobResultReportLoginNone[] =
+    "{\"clientId\":\"e7c8\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\",\"finishedAt\":"
+    "\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,\"transactions\""
+    ":1,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,\"lastSnr\":6.25,\"uptim"
+    "eS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,\"recvFlood\":900,\"recvD"
+    "irect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,\"dups\":{\"flood\":3,\"di"
+    "rect\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\",\"nodeName\":\"Gre"
+    "naa Chimney #1\",\"ownerInfo\":\"TwinOak\"},\"log\":\"no login (acl 3, on the entry); status req"
+    " 1 try; 4.2 s\",\"login\":\"none\"}\n";
+
+const char kJobResultReportLoginAfterSilence[] =
+    "{\"clientId\":\"e7c9\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\",\"finishedAt\":"
+    "\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,\"transactions\""
+    ":3,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,\"lastSnr\":6.25,\"uptim"
+    "eS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,\"recvFlood\":900,\"recvD"
+    "irect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,\"dups\":{\"flood\":3,\"di"
+    "rect\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\",\"nodeName\":\"Gre"
+    "naa Chimney #1\",\"ownerInfo\":\"TwinOak\"},\"log\":\"no login (acl 3, on the entry); status req"
+    " 2 tries: no reply; blank login try 1: ok (admin); status req 1 try; 9.1 s\",\"repeaterClockS\":"
+    "1763038890,\"agentClockS\":1763038800,\"login\":\"afterSilence\"}\n";
 
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
@@ -382,6 +429,10 @@ const std::vector<Waiting> kWaiting = {
     {"JobResultReportRegionNone.json", kJobResultReportRegionNone},
     {"JobResultReportRegionUnanswered.json", kJobResultReportRegionUnanswered},
     {"RegionLoadReport.json", kRegionLoadReport},
+    {"AgentHeartbeatAccessList.json", kAgentHeartbeatAccessList},
+    {"ClaimedJobLoginNone.json", kClaimedJobLoginNone},
+    {"JobResultReportLoginNone.json", kJobResultReportLoginNone},
+    {"JobResultReportLoginAfterSilence.json", kJobResultReportLoginAfterSilence},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -476,6 +527,40 @@ TEST(WaitingFixtures, TheRegionLoadsAreHeldVerbatimByTheEnvelopesThatCarryThem) 
     EXPECT_NE(std::string::npos, result.find("\"regionLoad\":{\"state\":\"")) << name;
     EXPECT_EQ(std::string::npos, result.find("\"regions\":")) << name;
   }
+}
+
+// A job on the access list's four (task p1.33-97): the heartbeat is `AgentHeartbeat.json` with the
+// one member appended - which is what makes `accessList` an addition to the heartbeat and not a
+// heartbeat of its own - and each of the three members is **last** in the envelope that carries
+// it, which is the whole of the contract's placement rule.
+TEST(WaitingFixtures, TheAccessListsFourAreTheirEnvelopesWithTheMemberLast) {
+  const std::string heartbeat = read_file(ahead_dir() / "AgentHeartbeatAccessList.json");
+  const std::string claim = read_file(ahead_dir() / "ClaimedJobLoginNone.json");
+  const std::string none = read_file(ahead_dir() / "JobResultReportLoginNone.json");
+  const std::string after = read_file(ahead_dir() / "JobResultReportLoginAfterSilence.json");
+  const std::string base = read_file(fixtures_dir() / "AgentHeartbeat.json");
+  for (const std::string* one : {&heartbeat, &claim, &none, &after, &base}) {
+    ASSERT_FALSE(one->empty()) << "run tools/sync-fixtures.ps1";
+  }
+
+  // The heartbeat: every byte of `AgentHeartbeat.json` less its closing brace, then the member.
+  std::string head = base;
+  while (!head.empty() && (head.back() == '\n' || head.back() == '\r')) head.pop_back();
+  ASSERT_EQ('}', head.back());
+  head.pop_back();
+  EXPECT_EQ(head + ",\"accessList\":true}\n", heartbeat)
+      << "AgentHeartbeatAccessList.json is no longer AgentHeartbeat.json plus the one member";
+
+  // Last in each envelope, and `true` rather than a word in the heartbeat: one shape on the wire.
+  EXPECT_NE(std::string::npos, heartbeat.find(",\"accessList\":true}"));
+  EXPECT_NE(std::string::npos, claim.find(",\"login\":\"none\"}"));
+  EXPECT_NE(std::string::npos, none.find(",\"login\":\"none\"}"));
+  EXPECT_NE(std::string::npos, after.find(",\"login\":\"afterSilence\"}"));
+  // A `none` result carries **no** `loggedInAs`: no login was made, so no login fell short.
+  EXPECT_EQ(std::string::npos, none.find("\"loggedInAs\""));
+  // And the claim's pair is an `acl` pair at admin, which is what earns the word at all.
+  EXPECT_NE(std::string::npos, claim.find("\"credentialClass\":\"acl\""));
+  EXPECT_NE(std::string::npos, claim.find("\"credential\":{\"acl\":3}"));
 }
 
 TEST(WaitingFixtures, NoneOfThemIsInTheCopiedTreeOrItsManifest) {

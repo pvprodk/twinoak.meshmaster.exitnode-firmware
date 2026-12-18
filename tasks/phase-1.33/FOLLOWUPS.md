@@ -20,3 +20,12 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   `tests/fixtures/contracts/`, and the five here deleted. 96 did not run it for the reason task
   88 did not: the set also brings the console's nine and task p1.29-86's flood sample across, and
   those are pile 1.31's `FOLLOWUPS.md` to repoint. The two belong in one sync.
+
+- [ ] **[next] The access list's four fixtures wait** in `tests/fixtures/contracts-ahead/`
+  (`AgentHeartbeatAccessList.json`, `ClaimedJobLoginNone.json`, `JobResultReportLoginNone.json`
+  and `JobResultReportLoginAfterSilence.json`): task 97 copied them from meshmaster.dk's **task
+  branch** for its task p4.64-296 (`e501057`, 18 December) and not from its `master`, which did
+  not carry the member yet. So unlike the region load's five above, the byte-for-byte comparison
+  against `master` is **still owed** here, as it is for the log's three of pile 1.31 - and then
+  the same sync, the tests pointed at `tests/fixtures/contracts/`, and the four here deleted.
+  One sync brings all of them.
