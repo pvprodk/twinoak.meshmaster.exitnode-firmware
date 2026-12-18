@@ -108,3 +108,14 @@ walk.
 - [x] **No line in `CHANGELOG.md` from 90 and 91**: nothing of `lib/agent-core` moved. As
   ruled for 95. Recorded.
 - [x] **The follow is heard only from a heartbeat that said `log`** (89). Recorded.
+
+## Found on a board, 18 December: task 91 and an M7 whose cable carries from boot
+
+- [ ] **[next] 0.7.16 restarts such a board seconds after boot,** and exit node 11's
+  update was undone by its trial (*restarted during the trial (Panic / exception
+  reset)*, 22:38 on 18 December). Read from the code, not from the board, which nobody
+  can reach with a cable: with the WiFi driver never started, the Arduino core's network
+  event group is never made, and the uplink's `WiFiClientSecure` resolves the server's
+  name through a callback that sets a bit on it. Task 91's report had the sentence *a
+  board whose cable carries from boot makes none of them*, and my review of it asked for
+  the wrong check (WiFi coming back after a cable is pulled). **Pile 1.35, task 100.**

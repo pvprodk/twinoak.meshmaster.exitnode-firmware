@@ -30,3 +30,38 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   that is poor one way, which task 98's follow-up above is already waiting for.
 - [ ] **[later] `path.home` in the claims of a pinned route,** once it is known how often
   the way home differs, and what the survey's traces then go home by.
+
+## Review of 98 and 99 (18 December, from the reports; the code was not read)
+
+Both merged (#122, #124), every acceptance box ticked, no deviation of substance. Neither
+has met a board. The three fixtures meshmaster.dk also holds (`ClaimedJobPathHome.json`,
+`DiscoverResultHome.json`, `JobResultReportPaths.json`) were compared again on 18 December
+and are byte for byte that repository's `master`.
+
+- [ ] **[Thomas] The job's log cost 3 144 bytes of static RAM on every board, not 1 024**
+  (99): the log itself, the body it is written into and the buffer a result waits in each
+  grew by a kilobyte. With 97's and 98's 1 040, a V3 is at 206 484, where task 93 left it
+  at 196 756: about 9 700 of the 26 600 bytes won back in pile 1.32 are spent again. Mine
+  to have said: the README called it *1 024 to 2 048*. If Risskov's heap is too tight on
+  this firmware, the log goes back to 1 024 and takes the other two with it.
+- [ ] **[Thomas, first thing after the release] Does `relayHeard` count at all on a
+  board?** (99) The premise is that the radio hands this firmware its first hop's copy of
+  a packet. MeshCore may drop it as a duplicate before the firmware sees it. One job
+  through one hop, with `log.level debug`: the line *the first hop was heard relaying*.
+  If it never comes while MeshView shows the relay, `relayHeard` is always 0 and wants a
+  task.
+- [ ] **[Thomas, with a V3] The heap after it:** `status` and `jobs` on a board that has
+  been up a while, the least ever free against the observer's gate.
+- [x] **Who chooses the width of a flooded reply's hashes: the request** (98, six sites in
+  `MyMesh.cpp` at the pin). This firmware floods at two bytes, so the way home it learns
+  is always two bytes wide, and the 1-byte branch is defence only. Recorded.
+- [x] **The RAM rail was blessed in 98 for 1 040 bytes,** 768 of them task 97's table,
+  which 97 had not blessed because it stayed 26 bytes under the limit. Recorded.
+- [x] **A way home is read from a flooded packet only, and dies with the job;** the table
+  of ways back told is what outlives it (98). Recorded.
+- [x] **A claim's `path.home` goes before a flood's, and a flood's before the reversal**
+  (98). No claim carries one yet. Recorded.
+- [x] **`JobLog::add` measures a line before writing it,** so a full log drops whole
+  entries from its front and no longer cuts its last line (99). A consumer of the library
+  can see it; the `CHANGELOG` says so. Recorded.
+- [x] **`air` is absent for a pair with no hop** (99). Recorded.

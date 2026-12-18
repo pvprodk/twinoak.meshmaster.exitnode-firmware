@@ -126,7 +126,7 @@ $readme = Join-Path $phaseDir 'README.md'
 if (-not (Test-Path $readme)) { Stop-Run "no $readme" }
 $tasks = @()
 foreach ($line in Get-Content $readme) {
-    if ($line -match '^\| (\d\d) \| \[([a-z0-9-]+)\]\(') { $tasks += @{ N = $Matches[1]; Name = $Matches[2] } }
+    if ($line -match '^\| (\d{2,3}) \| \[([a-z0-9-]+)\]\(') { $tasks += @{ N = $Matches[1]; Name = $Matches[2] } }
 }
 if ($tasks.Count -eq 0) { Stop-Run "no task rows found in $readme" }
 if (-not $From) { $From = $tasks[0].N }
