@@ -281,6 +281,11 @@ void AgentMesh::endJob() {
   peerSet_ = false;
   haveOutPath_ = false;
   outPathLen_ = 0;
+  // The way home is one job's (task p1.34-98): what a flood proved is proved for the exchange it
+  // came out of, and the claim names its own for each job it names one in.
+  homePathLen_ = 0;
+  homeFrom_ = WayHome::Reversed;
+  std::memset(homePath_, 0, sizeof homePath_);
   waiting_ = false;
   waitingFor_ = 0;
   awaiting_ = Awaiting::None;
@@ -301,6 +306,29 @@ int AgentMesh::describePath(char hops[][8], int max) const {
     mesh::Utils::toHex(hops[i], &outPath_[i * size], static_cast<uint8_t>(size));
   }
   return count;
+}
+
+// ------------------------------------------------ the way home a flood proved (task p1.34-98)
+
+int AgentMesh::describeWayHome(char hops[][8], int max) const {
+  if (homeFrom_ == WayHome::Reversed) return 0;
+  const int size = (homePathLen_ >> 6) + 1;
+  int count = homePathLen_ & 63;
+  if (count > max) count = max;
+  for (int i = 0; i < count; i++) {
+    mesh::Utils::toHex(hops[i], &homePath_[i * size], static_cast<uint8_t>(size));
+  }
+  return count;
+}
+
+void AgentMesh::setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) {
+  if (hashes == nullptr || hashSize < 1 || hashSize > 3 || hopCount > 63) return;
+  if (static_cast<size_t>(hopCount) * hashSize > sizeof homePath_) return;
+  // A claim's way home is **told** and not proved, so a flooded reply of this job replaces it
+  // (onPeerPathRecv below) and never the other way round.
+  std::memcpy(homePath_, hashes, static_cast<size_t>(hopCount) * hashSize);
+  homePathLen_ = static_cast<uint8_t>(((hashSize - 1) << 6) | hopCount);
+  homeFrom_ = WayHome::Claim;
 }
 
 // ------------------------------------------------------------------ the way back (task p1.21-71)
@@ -337,14 +365,40 @@ IMesh::WayBack AgentMesh::tellTheWayBack() {
   WayBack out;
   // No peer, or no path to tell one along: a flooded send is preceded by nothing.
   if (!peerSet_ || !haveOutPath_) return out;
+  // The path the **frame** travels, which is this job's own out path whatever it carries.
   const uint8_t size = static_cast<uint8_t>((outPathLen_ >> 6) + 1);
   const uint8_t hops = static_cast<uint8_t>(outPathLen_ & 63);
   if (static_cast<size_t>(hops) * size > MAX_PATH_SIZE) return out;
+
+  // **And the path it carries** (task p1.34-98). A way home a flood proved, or one a claim named,
+  // is told **as it is** - it is already in the order a repeater sends along, and reversing it
+  // would name the way out a second time. Only where there is none is the way out read backwards,
+  // which is what this told before this task.
   uint8_t back[MAX_PATH_SIZE] = {0};
-  for (uint8_t i = 0; i < hops; i++) {
-    std::memcpy(&back[i * size], &outPath_[(hops - 1 - i) * size], size);
+  uint8_t backLen = 0;
+  if (homeFrom_ != WayHome::Reversed) {
+    const uint8_t homeSize = static_cast<uint8_t>((homePathLen_ >> 6) + 1);
+    const uint8_t homeHops = static_cast<uint8_t>(homePathLen_ & 63);
+    if (homeSize < kFloodPathHashSize) {
+      // **D-33.** One byte is shared by many repeaters, so a path of one-byte hashes is kept as
+      // evidence and sent along by nothing - a pin included. The way out reversed goes instead
+      // and the job's log says why.
+      out.narrowHomeIgnored = true;
+    } else if (static_cast<size_t>(homeHops) * homeSize <= sizeof back) {
+      std::memcpy(back, homePath_, static_cast<size_t>(homeHops) * homeSize);
+      backLen = homePathLen_;
+      out.from = homeFrom_;
+    }
   }
-  mesh::Packet* pkt = createPathReturn(peer_, sharedSecret(), back, outPathLen_, 0, nullptr, 0);
+  if (out.from == WayHome::Reversed) {
+    if (static_cast<size_t>(hops) * size > sizeof back) return out;
+    for (uint8_t i = 0; i < hops; i++) {
+      std::memcpy(&back[i * size], &outPath_[(hops - 1 - i) * size], size);
+    }
+    backLen = outPathLen_;
+  }
+
+  mesh::Packet* pkt = createPathReturn(peer_, sharedSecret(), back, backLen, 0, nullptr, 0);
   if (pkt == nullptr) {
     out.how = WayBack::How::Failed;
     return out;
@@ -352,9 +406,17 @@ IMesh::WayBack AgentMesh::tellTheWayBack() {
   // The frame as it goes on the air: the header and the `path_len` byte, the path `sendDirect`
   // is about to write into it, and the payload. **Not `getRawLength()`**, which cannot be read
   // before `sendDirect`: the route bits are still 0 there, which `Packet::hasTransportCodes`
-  // reads as a transport flood and counts four bytes a direct frame does not carry.
+  // reads as a transport flood and counts four bytes a direct frame does not carry. The hops to
+  // clear are the frame's own - this job's path - and not the ones it names.
   const int bytes = 2 + static_cast<int>(hops) * static_cast<int>(size) + static_cast<int>(pkt->payload_len);
-  out.hops = hops;
+  out.hops = static_cast<uint8_t>(backLen & 63);
+  // What the caller remembers this repeater was told (`WayBack::path`), which is the way back's
+  // own bytes and not the frame's: `kWayBackPathBytes` of them, the widest path a claim can carry
+  // - a longer one is compared by its first bytes, exactly as `WayBackTold::samePathAs` does.
+  out.pathLen = backLen;
+  size_t carried = static_cast<size_t>(backLen & 63) * static_cast<size_t>((backLen >> 6) + 1);
+  if (carried > sizeof out.path) carried = sizeof out.path;
+  std::memcpy(out.path, back, carried);
   out.clearMs = clearMsFor(bytes, hops);
   // Through `dispatch`, so the frame is logged like any other; `haveOutPath_` holds, so it goes
   // direct along the path and never floods.
@@ -363,8 +425,8 @@ IMesh::WayBack AgentMesh::tellTheWayBack() {
     return out;
   }
   out.how = WayBack::How::Told;
-  LOG_D("mesh: the way back told: %u hop(s) reversed, %lu ms to clear them", static_cast<unsigned>(hops),
-        static_cast<unsigned long>(out.clearMs));
+  LOG_D("mesh: the way back told: %u hop(s) %s, %lu ms to clear them", static_cast<unsigned>(out.hops),
+        wayHomeName(out.from), static_cast<unsigned long>(out.clearMs));
   return out;
 }
 
@@ -682,6 +744,34 @@ bool AgentMesh::onPeerPathRecv(mesh::Packet* pkt, int, const uint8_t*, uint8_t* 
     haveOutPath_ = true;
     LOG_D("mesh: the reply came back along a path of %u hop(s); the rest of this job goes direct",
           static_cast<unsigned>(count));
+  }
+  // **And the packet's own path is the way home** (task p1.34-98). The payload above names the
+  // hops the request went **out** by - that is what the repeater copied out of our flood and
+  // answered with (`createPathReturn(sender, secret, packet->path, packet->path_len, ...)`,
+  // examples/simple_repeater/MyMesh.cpp:732-734 at a2921870) - and `pkt->path` is the hops this
+  // reply came **home** by, appended one at a time in the order travelled by every repeater that
+  // forwarded it (`routeRecvPacket`, src/Mesh.cpp:344-356). That order is the order a repeater
+  // sends along, so it is told as it is and never reversed.
+  //
+  // It is read **before** `routeRecvPacket` runs, which is where this node's own hash would be
+  // appended, so nothing of ours is on it; and only off a **flooded** packet, because a direct
+  // one has had each hop take itself off the front and names nothing by the time it arrives.
+  // `count` 0 is a reply heard with no hop between, which is a way home and not the absence of
+  // one - `homeFrom_` is what tells those two apart.
+  if (pkt != nullptr && pkt->isRouteFlood()) {
+    const uint8_t homeSize = pkt->getPathHashSize();
+    const uint8_t homeHops = pkt->getPathHashCount();
+    if (static_cast<size_t>(homeSize) * homeHops <= sizeof homePath_) {
+      std::memcpy(homePath_, pkt->path, static_cast<size_t>(homeSize) * homeHops);
+      homePathLen_ = pkt->path_len;
+      homeFrom_ = WayHome::Flood;
+      LOG_D("mesh: the reply itself came home by %u hop(s) of %u byte(s): that is the way home",
+            static_cast<unsigned>(homeHops), static_cast<unsigned>(homeSize));
+    } else {
+      LOG_W("mesh: a flooded reply came home by %u hop(s) of %u byte(s), which is more than this board carries: "
+            "the way out reversed stands",
+            static_cast<unsigned>(homeHops), static_cast<unsigned>(homeSize));
+    }
   }
   if (extra_type == PAYLOAD_TYPE_RESPONSE && extra != nullptr) takeResponse(extra, extra_len, routeOf(pkt));
   // **false**: nothing is sent from in here. A reciprocal path *is* sent since task p1.21-71 -

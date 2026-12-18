@@ -59,6 +59,8 @@
 // answer: reply-padding         cite: fw companion-v1.19.0 a2921870 src/Utils.cpp:85-126 Utils::encrypt -- the plaintext is zero-padded to the cipher block, so a reply arrives a multiple of sixteen long
 // answer: reply-padding         cite: fixture binary-response-telemetry-padded.hex
 // answer: path-return           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:724-736 MyMesh::onAnonDataRecv -- a flooded request is answered with a path return, which is how a login teaches the way home
+// answer: path-return-home      cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:724-747 MyMesh::onAnonDataRecv -- the path return's **payload** is `packet->path`, the hops the request went out by, and the packet itself is flooded back at **the request's own hash width** (`sendFloodReply(path, SERVER_RESPONSE_DELAY, packet->getPathHashSize())`) and not at the repeater's `path.hash.mode`, which governs only the floods it originates (task p1.34-98)
+// answer: path-return-home      cite: fw companion-v1.19.0 a2921870 src/Mesh.cpp:344-356 Mesh::routeRecvPacket -- every repeater that forwards a flood appends its own hash at the **end** of the path, in the order travelled, so the path return arrives carrying the hops it came **home** by. Those are the hops the way out reversed only where the link is symmetric, which is what this firmware assumed until task p1.34-98
 // answer: way-back-stored        cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:901-917 MyMesh::onPeerPathRecv -- a PATH packet from a client in the access list is stored as that client's out_path by Packet::copyPath, and nothing else ever writes one
 // answer: way-back-dropped       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:754-762 MyMesh::searchPeersByHash -- a packet whose sender is not in the access list matches no peer, so a way back from a key this repeater does not hold is dropped before it is decrypted and no out_path is written
 // answer: way-back-forgotten     cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:151-153 MyMesh::handleLoginReq -- a login that arrived as a flood sets out_path_len to OUT_PATH_UNKNOWN, so the way back is forgotten and the next reply is flooded
@@ -156,8 +158,11 @@ struct NeighbourEntry {
 // records merged, in order, for a test that wants every packet that went on the air.
 struct WayBackTold {
   uint32_t atMs = 0;
-  std::vector<uint8_t> path;   // the hops as they went out, which is the way out reversed
+  std::vector<uint8_t> path;   // the hops as they went out, in the order they went out in
   uint8_t hashSize = 1;
+  // **Which of the three ways home this telling named** (task p1.34-98): the way out reversed,
+  // the own path of a flooded reply of this job, or the claim's `path.home`.
+  mm::WayHome from = mm::WayHome::Reversed;
   size_t beforeSend = 0;       // the index in `sends()` of the command whose slot this shared
   bool reached = false;        // the packet got to the repeater
   bool stored = false;         // and the repeater held this key, so it is the way home now
@@ -332,6 +337,26 @@ class FakeMesh : public mm::IMesh {
   void setReturnPath(const std::vector<uint8_t>& hashes, uint8_t hashSize) {
     returnPath_ = hashes;
     returnPathSize_ = hashSize;
+  }
+
+  // **The hops a flooded reply's own packet comes home by** (task p1.34-98, the manifest's
+  // path-return-home). `setReturnPath` above is the path return's **payload** - the hops
+  // the request went **out** by, which the repeater copied out of our flood - and this is the
+  // packet itself, appended to one hop at a time in the order travelled. Unset, this fake is a
+  // **symmetric** repeater: the reply comes home by the way out reversed, which is exactly what
+  // this firmware assumed before this task. Set, it is the asymmetric one Thomas was told of on
+  // 17 December - a reply that came home by other hops than the request went out by.
+  void setFloodReplyCameHomeBy(const std::vector<uint8_t>& hashes, uint8_t hashSize) {
+    floodHome_ = hashes;
+    floodHomeSize_ = hashSize;
+    floodHomeSet_ = true;
+  }
+  // The same, for a reply heard with **no hop between**: a way home of no hops, which is not the
+  // absence of one.
+  void theFloodReplyComesHomeWithNoHopBetween() {
+    floodHome_.clear();
+    floodHomeSize_ = mm::kFloodPathHashSize;
+    floodHomeSet_ = true;
   }
 
   // A line the test answers itself, whatever the firmware would have said; and a line the
@@ -620,6 +645,10 @@ class FakeMesh : public mm::IMesh {
     havePath_ = false;
     outPathLen_ = 0;
     outPath_.clear();
+    // The way home is one job's (task p1.34-98), as the way out is.
+    homePath_.clear();
+    homePathLen_ = 0;
+    homeFrom_ = mm::WayHome::Reversed;
     pending_ = Pending();
     // No job in flight: a reply still on its way home belongs to a job that is over, and this
     // mesh releases a response from anybody between jobs (IMesh::endJob).
@@ -651,6 +680,27 @@ class FakeMesh : public mm::IMesh {
     return n;
   }
 
+  // **The way home** (task p1.34-98), as the board keeps it: the own path of a flooded path
+  // return, or the one a claim named, in the order travelled and never reversed.
+  mm::WayHome wayHome() const override { return homeFrom_; }
+  int describeWayHome(char hops[][8], int max) const override {
+    if (homeFrom_ == mm::WayHome::Reversed) return 0;
+    const int size = (homePathLen_ >> 6) + 1;
+    int n = homePathLen_ & 63;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) {
+      mm::toHexLower(&homePath_[static_cast<size_t>(i) * size], static_cast<size_t>(size), hops[i]);
+    }
+    return n;
+  }
+  void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) override {
+    if (hashes == nullptr || hashSize < 1 || hashSize > 3 || hopCount > 63) return;
+    if (static_cast<size_t>(hopCount) * hashSize > mm::kWayBackPathBytes) return;
+    homePath_.assign(hashes, hashes + static_cast<size_t>(hopCount) * hashSize);
+    homePathLen_ = static_cast<uint8_t>(((hashSize - 1) << 6) | hopCount);
+    homeFrom_ = mm::WayHome::Claim;
+  }
+
   // **The way back** (task p1.21-71), both halves of it: what this mesh sends, and what the
   // repeater behind it does with the packet.
   //
@@ -670,14 +720,38 @@ class FakeMesh : public mm::IMesh {
     const uint8_t hops = static_cast<uint8_t>(outPathLen_ & 63);
     WayBackTold told;
     told.atMs = platform_.millis();
-    told.hashSize = size;
     told.beforeSend = sends_.size();
-    for (uint8_t i = 0; i < hops; i++) {
-      for (uint8_t b = 0; b < size; b++) {
-        told.path.push_back(outPath_[static_cast<size_t>(hops - 1 - i) * size + b]);
+    // **Which of the three it names** (task p1.34-98), exactly as `AgentMesh::tellTheWayBack`
+    // chooses: a way home a flood proved or a claim named is told **as it is**, because it is
+    // already in the order a repeater sends along; a way home of one-byte hashes is kept as
+    // evidence and told by nothing (D-33); and with none of either the way out is read backwards,
+    // which is what this told before that task.
+    uint8_t toldLen = 0;
+    if (homeFrom_ != mm::WayHome::Reversed) {
+      const uint8_t homeSize = static_cast<uint8_t>((homePathLen_ >> 6) + 1);
+      if (homeSize < mm::kFloodPathHashSize) {
+        out.narrowHomeIgnored = true;
+      } else {
+        told.path = homePath_;
+        told.hashSize = homeSize;
+        toldLen = homePathLen_;
+        out.from = homeFrom_;
       }
     }
-    out.hops = hops;
+    if (out.from == mm::WayHome::Reversed) {
+      told.hashSize = size;
+      for (uint8_t i = 0; i < hops; i++) {
+        for (uint8_t b = 0; b < size; b++) {
+          told.path.push_back(outPath_[static_cast<size_t>(hops - 1 - i) * size + b]);
+        }
+      }
+      toldLen = outPathLen_;
+    }
+    told.from = out.from;
+    out.hops = static_cast<uint8_t>(toldLen & 63);
+    out.pathLen = toldLen;
+    for (size_t i = 0; i < told.path.size() && i < sizeof out.path; i++) out.path[i] = told.path[i];
+    // The hops to clear are the frame's own - this job's path - and not the ones it names.
     out.clearMs = static_cast<uint32_t>(hops) * wayBackClearMs_;
     out.how = WayBack::How::Told;
     counters_.tx++;
@@ -692,7 +766,7 @@ class FakeMesh : public mm::IMesh {
         told.stored = true;
         client->hasOutPath = true;
         client->outPath = told.path;
-        client->outPathLen = outPathLen_;
+        client->outPathLen = out.pathLen;
       }
       // answer: way-back-dropped - no entry for this key, so nothing was decrypted
     }
@@ -1429,6 +1503,21 @@ class FakeMesh : public mm::IMesh {
       outPathLen_ =
           static_cast<uint8_t>(((returnPathSize_ - 1) << 6) | (returnPath_.size() / returnPathSize_));
       havePath_ = true;
+      // answer: path-return-home - and the packet the path return arrived in carries the hops it
+      // came **home** by, which are the way out reversed only where the link is symmetric. Unset,
+      // this is that symmetric repeater; `setFloodReplyCameHomeBy` makes it the asymmetric one.
+      if (floodHomeSet_) {
+        homePath_ = floodHome_;
+        const size_t homeHops = floodHomeSize_ > 0 ? floodHome_.size() / floodHomeSize_ : 0;
+        homePathLen_ = static_cast<uint8_t>(((floodHomeSize_ > 0 ? floodHomeSize_ - 1 : 0) << 6) | homeHops);
+      } else {
+        homePath_.clear();
+        for (size_t i = returnPath_.size(); i >= returnPathSize_; i -= returnPathSize_) {
+          for (size_t b = 0; b < returnPathSize_; b++) homePath_.push_back(returnPath_[i - returnPathSize_ + b]);
+        }
+        homePathLen_ = outPathLen_;
+      }
+      homeFrom_ = mm::WayHome::Flood;
     }
     return true;
   }
@@ -1565,6 +1654,15 @@ class FakeMesh : public mm::IMesh {
   bool havePath_ = false;
   std::vector<uint8_t> returnPath_;
   uint8_t returnPathSize_ = 2;
+  // **The way home** (task p1.34-98): what a flooded path return's own packet came home by, or
+  // what a claim named, in the order travelled. `floodHome_` is the test's own answer for the
+  // first of those, and unset the fake is a symmetric repeater.
+  std::vector<uint8_t> floodHome_;
+  uint8_t floodHomeSize_ = mm::kFloodPathHashSize;
+  bool floodHomeSet_ = false;
+  std::vector<uint8_t> homePath_;
+  uint8_t homePathLen_ = 0;
+  mm::WayHome homeFrom_ = mm::WayHome::Reversed;
   mm::MeshReply reply_;
   Pending pending_;
   // The replies that missed their own request's wait and are still on their way home.

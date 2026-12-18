@@ -392,7 +392,7 @@ TEST(GuestDoor, ABlankGuestLoginAnsweredAtGuestRunsAndASilentOneIsUnreachableAtT
 TEST(GuestDoor, TheDiscoverAtGuestReportsThePathAndLoggedInAsGuest) {
   const char* hops[] = {"a1b2c3"};
   char out[200];
-  const size_t len = mm::writeDiscoverResult(true, hops, 1, mm::kPathSourceLogin, 0,
+  const size_t len = mm::writeDiscoverResult(true, hops, 1, false, nullptr, 0, mm::kPathSourceLogin, 0,
                                              mm::permissionName(mm::kPermGuest), out, sizeof out);
   ASSERT_GT(len, 0u);
   EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"a1b2c3\"],\"source\":\"login\"},\"loggedInAs\":\"guest\"}");

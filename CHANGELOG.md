@@ -36,7 +36,10 @@ disagree.
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
 where they were, and the contract fixtures' manifest commit is unchanged. The
 library is **0.7.16** and reads a repeater's replies against MeshCore
-`companion-v1.19.0` (`a2921870`), as 0.7.15 did.
+`companion-v1.19.0` (`a2921870`), as 0.7.15 did. `IMesh` has **three new methods
+with bodies** (`wayHome`, `describeWayHome`, `setClaimWayHome`, below): a mesh
+that overrides none of them behaves exactly as it did. One **free function's**
+signature did move, `mm::writeDiscoverResult`, and it is the only one.
 
 And **two envelope members, additive, and one behaviour that is not**
 (task p1.33-96):
@@ -113,6 +116,43 @@ And **three envelope members, additive, and a table in RAM** (task p1.33-97):
   more than it did — a blank login that reads this key's level off the entry —
   and then either one more send, or `unauthorized` with the tier on
   `loggedInAs`, or `unreachable`.
+
+And **one envelope member and three interface methods, all additive — and one
+free function whose signature moved** (task p1.34-98):
+
+- **`PathInfo.home`, read from a claim's `path` and written into a `discover`'s
+  and a `route.flood`'s** — the reply to a flooded request carries **two** paths,
+  and this library kept one of them. Its payload names the hops the request went
+  **out** by; the packet itself arrives with the hops it came **home** by, in the
+  order travelled, which is the order a repeater sends along and is **not** to be
+  reversed ([`docs/library.md`](docs/library.md) §3.9). So the way out was proven
+  by the flood and the way home was assumed to be the same hops backwards. It now
+  tells the way home a flood proved, and the one a claim named in `path.home`,
+  as it is. `ClaimedJob` has two new members (`hasPathHome`, `pathHomeCount`,
+  with the hops in `pathHomeHops`) and `DiscoverResult`'s `path` a new `home`,
+  **last** of that record — `hops`, `source`, `learnedAt`, `home` — because
+  `PathInfo` declares it after its positional parameters. Both are left out of
+  the wire when there is nothing to say, so a consumer that neither sets nor
+  reads them posts and parses the bytes it posted and parsed before.
+- **Three new methods of `IMesh`, all with bodies**: `wayHome()`,
+  `describeWayHome(hops, max)` and `setClaimWayHome(hashes, hopCount, hashSize)`.
+  A mesh that overrides none of them answers *nothing proved a way home* and
+  tells the way out reversed exactly as it did, which is what the repeater-v2
+  unit's Walter and a host's own mesh are. `IMesh::WayBack` gained four fields
+  (`from`, `narrowHomeIgnored`, `pathLen`, `path`), and the new free symbols are
+  `mm::WayHome`, `mm::wayHomeName` and `mm::kWayBackPathBytes` (`agent/IMesh.h`).
+- **`mm::writeDiscoverResult` takes three parameters it did not** — `hasHome`,
+  `home` and `homeCount`, after `hopCount` — so a consumer that calls that
+  function directly has a compile error and one line to fix. It is the only
+  signature in the library that moved.
+- **What changes on the air.** Where a reply came home flooded by hops other than
+  the request went out by, the way back told is now those hops and the replies
+  that follow come home along them. A way home of **one-byte** hashes is kept as
+  evidence, reported, and told to no repeater (D-33): the way out reversed goes
+  instead and the job's log says why. And the table of ways back told (§3.11) now
+  holds the path that really went out rather than the claim's own, so a claim
+  whose `path.home` changes earns one more packet and one whose `home` is the
+  same earns none.
 
 ## v0.7.15
 

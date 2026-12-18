@@ -173,6 +173,19 @@ struct ClaimedJob {
   int pathCount = 0;
   char pathHops[kMaxClaimPathHops][kMaxHopHexLen + 1] = {};
 
+  // **`path.home`: the way back this claim names** (task p1.34-98; meshmaster.dk's task
+  // p4.65-297). `pathHops` above is the way **out**; this is the way **home**, in the order
+  // travelled - the order a repeater sends along - and it is **not** to be reversed. Where a claim
+  // carries it, it is what the repeater is told the way back is; where it does not, the way out
+  // reversed, as before this task. An **empty** list is a way home of no hops at all and is not
+  // the absence of one, which is why `hasPathHome` is a member of its own.
+  //
+  // This server writes it in no claim yet (that task's deliverable 5 is a test that it does not),
+  // so every claim on the air today reads exactly as it read before this task.
+  bool hasPathHome = false;
+  int pathHomeCount = 0;
+  char pathHomeHops[kMaxClaimPathHops][kMaxHopHexLen + 1] = {};
+
   char idempotencyKey[kMaxIdempotencyKeyLen + 1] = {0};
 
   int groupCount = 0;

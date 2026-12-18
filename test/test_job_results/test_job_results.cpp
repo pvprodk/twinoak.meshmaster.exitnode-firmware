@@ -32,13 +32,16 @@
 #ifndef COMPANION_DIR
 #error "COMPANION_DIR must be defined; platformio.ini's [env:native] does it"
 #endif
+#ifndef AHEAD_FIXTURES_DIR
+#error "AHEAD_FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
+#endif
 
 namespace {
 
 namespace fs = std::filesystem;
 
-std::string fixture(const std::string& name) {
-  std::ifstream in(fs::path(FIXTURES_DIR) / (name + ".json"), std::ios::binary);
+std::string readFixture(const fs::path& dir, const std::string& name) {
+  std::ifstream in(dir / (name + ".json"), std::ios::binary);
   EXPECT_TRUE(in.good()) << "no such contract fixture: " << name;
   std::ostringstream all;
   all << in.rdbuf();
@@ -46,6 +49,13 @@ std::string fixture(const std::string& name) {
   while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
   return text;
 }
+
+std::string fixture(const std::string& name) { return readFixture(fs::path(FIXTURES_DIR), name); }
+
+// A fixture that **waits** (tests/fixtures/contracts-ahead/README.md): an envelope
+// twinoak/meshmaster.dk has not put on its `master` yet, written here from the line the task
+// carries so that this side can be built against the same bytes.
+std::string fixtureAhead(const std::string& name) { return readFixture(fs::path(AHEAD_FIXTURES_DIR), name); }
 
 
 int hexDigit(char c) {
@@ -393,22 +403,48 @@ TEST(DiscoverResult, TheSameInputMakesTheDotNetFixtureByteForByte) {
   const char* hops[] = {"a1", "7f"};
   char out[256];
   const std::size_t len =
-      mm::writeDiscoverResult(true, hops, 2, mm::kPathSourceLogin, at("2026-09-18T10:12:00Z"), "admin", out, sizeof out);
+      mm::writeDiscoverResult(true, hops, 2, false, nullptr, 0, mm::kPathSourceLogin, at("2026-09-18T10:12:00Z"),
+                              "admin", out, sizeof out);
   ASSERT_GT(len, 0u);
   EXPECT_EQ(std::string(out, len), fixture("DiscoverResult"));
 }
 
 TEST(DiscoverResult, NoPathAndNoLoginIsAnEmptyObject) {
   char out[128];
-  std::size_t len = mm::writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, out, sizeof out);
+  std::size_t len = mm::writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, out,
+                                           sizeof out);
   ASSERT_GT(len, 0u);
   EXPECT_EQ(std::string(out, len), "{}");
 
   // A refused login still teaches a path, and then there is no tier to report; a direct
   // neighbour is a path of no hops.
-  len = mm::writeDiscoverResult(true, nullptr, 0, mm::kPathSourceDiscovery, at("2026-09-18T10:12:00Z"), nullptr, out,
-                                sizeof out);
+  len = mm::writeDiscoverResult(true, nullptr, 0, false, nullptr, 0, mm::kPathSourceDiscovery,
+                                at("2026-09-18T10:12:00Z"), nullptr, out, sizeof out);
   EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[],\"source\":\"discovery\",\"learnedAt\":\"2026-09-18T10:12:00Z\"}}");
+}
+
+// **`path.home`, last of the record** (task p1.34-98; meshmaster.dk's task p4.65-297). `PathInfo`
+// declares `Home` as a property after its three positional parameters, which is where a C# record
+// puts one, so the member is written after `hops`, `source` and `learnedAt` and not beside `hops`.
+// `hasHome` false leaves it out - every reply that did not come flooded - and an **empty** array
+// is a reply heard with no hop between, which is a way home and not the absence of one.
+TEST(DiscoverResult, TheWayHomeIsLastOfTheRecordAndAbsentWhereNoFloodProvedOne) {
+  const char* hops[] = {"a1", "7f"};
+  const char* home[] = {"7f", "a1"};
+  char out[256];
+  std::size_t len = mm::writeDiscoverResult(true, hops, 2, true, home, 2, mm::kPathSourceLogin,
+                                            at("2026-09-18T10:12:00Z"), "admin", out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_EQ(std::string(out, len), fixtureAhead("DiscoverResultPathHome"));
+
+  // The same reply heard with no hop between.
+  len = mm::writeDiscoverResult(true, hops, 2, true, nullptr, 0, nullptr, 0, nullptr, out, sizeof out);
+  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"a1\",\"7f\"],\"home\":[]}}");
+
+  // And a reply that did not come flooded: the member is absent, which is what every result of
+  // this firmware carried before this task.
+  len = mm::writeDiscoverResult(true, hops, 2, false, home, 2, nullptr, 0, nullptr, out, sizeof out);
+  EXPECT_EQ(std::string(out, len), "{\"path\":{\"hops\":[\"a1\",\"7f\"]}}");
 }
 
 // AclSetResult(string PublicKey, int Level, bool Confirmed, string? Reply), byte for byte.

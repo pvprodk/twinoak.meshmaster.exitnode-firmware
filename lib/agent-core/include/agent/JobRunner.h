@@ -246,6 +246,17 @@ class JobRunner {
     char pathHops[kMaxClaimPathHops][8];
     const char* pathPtrs[kMaxClaimPathHops];
     uint8_t pathBytes[kMaxClaimPathHops * 3];
+    // **The way home, for the result's `path.home`** (task p1.34-98): the hops a flooded reply
+    // came home by, as hex, written beside the way out and never over it - a `discover` and a
+    // `route.flood` report both.
+    char homeHops[kMaxClaimPathHops][8];
+    const char* homePtrs[kMaxClaimPathHops];
+    // **The way back this job would tell before it has sent anything** (task p1.34-98): the
+    // claim's `path.home` where it carried one and the claim's path reversed where it did not,
+    // which is what the table of ways back told is asked about before the first send of a job
+    // that makes no login. A flooded reply of the job itself changes it - and then the way back
+    // is that reply's own path - but that cannot have happened yet where this is read.
+    uint8_t wayBack[kWayBackPathBytes];
     // **The path this job's claim carried**, kept for the whole job (task p1.21-71): what the
     // session a login opens remembers it was opened along, and what a job reusing a session
     // compares with. `pathBytes` above is scratch that runTrace writes over.
@@ -568,6 +579,13 @@ class JobRunner {
     // job opens remembers them, and a job that reuses a session compares them.
     bool hasClaimPath = false;
     uint8_t claimPathLen = 0;
+    // **The way back this job would tell, before anything of it has gone out** (task p1.34-98):
+    // `wayBackLen` is the encoded `path_len` byte and the bytes are `scratch_.wayBack`. It is what
+    // the table of ways back told is asked about, so a claim whose `path.home` changes is told
+    // again and one whose `home` is the same is not; what a row it writes **holds** is the way
+    // back that really went out, which `IMesh::WayBack` hands back.
+    bool hasWayBack = false;
+    uint8_t wayBackLen = 0;
     // How many ways back this job has told. A direct login tells one before every try, and a
     // reply that came home flooded all the same buys **one** more before the next send - once a
     // job, whatever happens after it, because a way back told twice is the same way back and a

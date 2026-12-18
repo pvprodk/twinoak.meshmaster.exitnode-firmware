@@ -3946,6 +3946,255 @@ TEST_F(RunnerTest, ALocalJobTellsNoWayBack) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The way home a flood proved (task p1.34-98)
+//
+// A reply to a flooded request carries **two** paths. Its payload names the hops the request went
+// **out** by - that is what the repeater copied out of our flood and answered with
+// (`createPathReturn(sender, secret, packet->path, packet->path_len, ...)`,
+// examples/simple_repeater/MyMesh.cpp:731-734 at a2921870) - and the packet itself arrives with
+// the hops it came **home** by, appended one at a time in the order travelled by every repeater
+// that forwarded it (`routeRecvPacket`, src/Mesh.cpp:344-356). Until this task this firmware told
+// the first one reversed and threw the second away: the way out was proven by the flood and the
+// way home was assumed to be the same hops backwards.
+//
+// Passed on to Thomas on 17 December 2026: *"Asymmetriske led: efter et flood-login fortæller du
+// vejen tilbage som forespørgslens sti vendt om. MeshCores egen klient gør noget andet."* It is
+// so, and `FakeMesh` is both repeaters now - the symmetric one by default, and the asymmetric one
+// through `setFloodReplyCameHomeBy`.
+
+TEST_F(RunnerTest, AFloodedLoginWhoseReplyCameHomeAnotherWayTellsTheReplysOwnPath) {
+  // The way out, which the reply's payload names, and the other hops it came home by. The way
+  // back told is the second of those, **in the order it arrived** - a repeater sends along a
+  // stored path front first, which is the order a flood accumulates it in.
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setReturnPath({0x69, 0x33, 0x89, 0xb8}, 2);                  // out: 6933 -> 89b8
+  mesh.setFloodReplyCameHomeBy({0x4a, 0x1c, 0x7f, 0x02}, 2);        // home: 4a1c -> 7f02
+  const std::string body = run(fake::Job(12700, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(framesOf(mesh), "login wayback request") << logOf(body);
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  const fake::WayBackTold& told = mesh.waysBack()[0];
+  const std::vector<uint8_t> home = {0x4a, 0x1c, 0x7f, 0x02};
+  EXPECT_EQ(told.path, home) << "the reply's own path, as it arrived and not reversed";
+  EXPECT_EQ(told.from, mm::WayHome::Flood);
+  EXPECT_NE(logOf(body).find("way back along the path a flood taught: 2 hop(s) the reply came home by"),
+            std::string::npos)
+      << logOf(body);
+  EXPECT_NE(logOf(body).find("reply direct"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, AFloodedReplyOfOneByteHashesEarnsTheWayOutReversedAndTheLogSaysWhy) {
+  // D-33: one byte is shared by many repeaters - three of the Kjellerup repeaters begin `8620`,
+  // `8621` and `8623`, so a hop of `86` is three nodes and not one. A way home of one-byte hashes
+  // is kept as evidence and sent along by nothing, so the way out reversed goes instead.
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setReturnPath({0x11, 0x22, 0x33, 0x44}, 2);
+  mesh.setFloodReplyCameHomeBy({0x86, 0x49}, 1);
+  const std::string body = run(fake::Job(12701, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  const std::vector<uint8_t> reversed = {0x33, 0x44, 0x11, 0x22};
+  EXPECT_EQ(mesh.waysBack()[0].path, reversed) << "the way out reversed, as it was before this task";
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Reversed);
+  EXPECT_NE(logOf(body).find("the way home is 1 byte a hop, so the way out reversed went instead (D-33)"),
+            std::string::npos)
+      << logOf(body);
+}
+
+TEST_F(RunnerTest, AFloodedReplyHeardWithNoHopBetweenTellsAWayBackOfNoHops) {
+  // The reply was heard straight from the repeater: a way home of **no hops**, which is not the
+  // absence of one. It is told as the empty path, which `Packet::copyPath` stores as an
+  // `out_path_len` of 0 and not OUT_PATH_UNKNOWN - so the repeater answers direct with no hops.
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setReturnPath({0x11, 0x22, 0x33, 0x44}, 2);
+  mesh.theFloodReplyComesHomeWithNoHopBetween();
+  const std::string body = run(fake::Job(12702, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  EXPECT_TRUE(mesh.waysBack()[0].path.empty()) << "no hops at all, which a repeater stores as direct";
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Flood);
+  EXPECT_NE(logOf(body).find("0 hop(s) the reply came home by"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, AClaimThatNamesTheWayHomeTellsItAndNotTheWayOutReversed) {
+  // `path.home` beside `path.hops`: the server naming the way back, in the order travelled. Told
+  // as it is, before the login, and the log says where it came from.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12703, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"})
+                                   .withWayHome({"aa01", "bb02"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(framesOf(mesh), "wayback login request request") << logOf(body);
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  const std::vector<uint8_t> named = {0xaa, 0x01, 0xbb, 0x02};
+  EXPECT_EQ(mesh.waysBack()[0].path, named) << "the claim's own hops, not the way out backwards";
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Claim);
+  EXPECT_NE(logOf(body).find("the claim names the way home: 2 hop(s), told as they are and not reversed"),
+            std::string::npos)
+      << logOf(body);
+  EXPECT_NE(logOf(body).find("way back: 2 hop(s) the claim named as the way home"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, AClaimThatNamesNoWayHomeTellsTheWayOutReversedPacketForPacketAsBefore) {
+  // Every claim the server writes today, which is all of them: no `path.home`, so the way back is
+  // the way out reversed and the job's log is the line it was.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string body = run(fake::Job(12704, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(framesOf(mesh), "wayback login request request") << logOf(body);
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  const std::vector<uint8_t> reversed = {0xf7, 0x7b, 0xef, 0x15};
+  EXPECT_EQ(mesh.waysBack()[0].path, reversed);
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Reversed);
+  EXPECT_NE(logOf(body).find("way back: 2 hop(s), "), std::string::npos) << logOf(body);
+  EXPECT_EQ(logOf(body).find("the claim names the way home"), std::string::npos) << logOf(body);
+  EXPECT_EQ(logOf(body).find("came home by"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, ANoneJobWhoseClaimChangesTheWayHomeIsToldAgainAndOneThatDoesNotIsNot) {
+  // Task p1.33-97's table holds the way back that **went out**, so the question it answers is
+  // *has this repeater been told this way back* - and `path.home` is part of that answer. Three
+  // jobs that make no login: the first tells one, the second names the same way home and tells
+  // none, the third names another and tells one more.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string first = run(fake::Job(12705, "status")
+                                    .atClass("acl")
+                                    .leasedUntil(kLease)
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .alongPath({"ef15", "f77b"})
+                                    .withWayHome({"aa01", "bb02"})
+                                    .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(first), "ok");
+  EXPECT_EQ(framesOf(mesh), "wayback request request") << "a status asks for the owner info too: "
+                                                      << logOf(first);
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  EXPECT_EQ(mesh.waysBack()[0].from, mm::WayHome::Claim);
+
+  mesh.forgetSends();
+  const std::string same = run(fake::Job(12706, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"})
+                                   .withWayHome({"aa01", "bb02"})
+                                   .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(same), "ok");
+  EXPECT_EQ(framesOf(mesh), "request") << "the repeater already holds this way home: " << logOf(same);
+  EXPECT_EQ(mesh.waysBackCount(), 0);
+
+  mesh.forgetSends();
+  const std::string moved = run(fake::Job(12707, "telemetry")
+                                    .atClass("acl")
+                                    .leasedUntil(kLease)
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .alongPath({"ef15", "f77b"})
+                                    .withWayHome({"cc03", "dd04"})
+                                    .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(moved), "ok");
+  EXPECT_EQ(framesOf(mesh), "wayback request") << logOf(moved);
+  ASSERT_EQ(mesh.waysBackCount(), 1);
+  const std::vector<uint8_t> named = {0xcc, 0x03, 0xdd, 0x04};
+  EXPECT_EQ(mesh.waysBack()[0].path, named);
+}
+
+TEST_F(RunnerTest, AReusedSessionWhoseClaimChangesTheWayHomeIsToldAgain) {
+  // A session remembers the path it was opened along; `path.home` is what the repeater was told
+  // to answer **back** along, and a claim that moves it owes a telling of its own.
+  mesh.grant(self(), mm::kPermReadOnly);
+  run(fake::Job(12708, "status")
+          .atClass("acl")
+          .leasedUntil(kLease)
+          .withAclLevel(mm::kPermReadOnly)
+          .alongPath({"ef15", "f77b"})
+          .withWayHome({"aa01", "bb02"}));
+  mesh.forgetSends();
+
+  const std::string body = run(fake::Job(12709, "telemetry")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"})
+                                   .withWayHome({"cc03", "dd04"}));
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_NE(logOf(body).find("session reused"), std::string::npos) << logOf(body);
+  EXPECT_EQ(framesOf(mesh), "wayback request") << logOf(body);
+  EXPECT_NE(logOf(body).find("way back again (the claim's way home changed)"), std::string::npos) << logOf(body);
+}
+
+TEST_F(RunnerTest, ADiscoverReportsTheWayHomeItsFloodedReplyProved) {
+  // `discover` floods a login and reports the path its reply came back along. The result now says
+  // **both**: `hops`, the way out the reply's payload named, and `home`, the hops the reply itself
+  // came by - last of the `path` record, as `PathInfo` has it.
+  mesh.setAdminPassword("adm1n-pass");
+  mesh.setReturnPath({0x69, 0x33, 0x89, 0xb8}, 2);
+  mesh.setFloodReplyCameHomeBy({0x89, 0xb8, 0x69, 0x33}, 2);
+  const std::string body = run(fake::Job(12710, "discover")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  const std::string data = dataOf(body);
+  EXPECT_NE(data.find("\"hops\":[\"6933\",\"89b8\"]"), std::string::npos) << data;
+  EXPECT_NE(data.find("\"home\":[\"89b8\",\"6933\"]"), std::string::npos) << data;
+  EXPECT_LT(data.find("\"learnedAt\""), data.find("\"home\"")) << "home is last of the record: " << data;
+  EXPECT_NE(logOf(body).find("the reply itself came home by 2 hop(s), which is the way home"), std::string::npos)
+      << logOf(body);
+}
+
+TEST_F(RunnerTest, ARouteFloodReportsTheWayHomeAndADirectDiscoverReportsNone) {
+  // A `route.flood` is one flooded login and its reply, so it proves a way home the same way.
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setReturnPath({0x69, 0x33}, 2);
+  mesh.setFloodReplyCameHomeBy({0x4a, 0x1c}, 2);
+  const std::string flooded = run(fake::Job(12711, "route.flood")
+                                      .atClass("acl")
+                                      .leasedUntil(kLease)
+                                      .withAclLevel(mm::kPermReadOnly)
+                                      .withNoPath());
+  EXPECT_EQ(outcomeOf(flooded), "ok");
+  EXPECT_NE(dataOf(flooded).find("\"home\":[\"4a1c\"]"), std::string::npos) << dataOf(flooded);
+
+  // And a discover along a path the server already knows: the login goes out **direct**, its reply
+  // is no path return at all, and nothing proved a way home - so the member is absent.
+  mesh.forgetSends();
+  const std::string direct = run(fake::Job(12712, "discover")
+                                     .atClass("admin")
+                                     .leasedUntil(kLease)
+                                     .withAdminPassword("adm1n-pass")
+                                     .alongPath({"ef15", "f77b"}));
+  EXPECT_EQ(outcomeOf(direct), "ok");
+  EXPECT_NE(dataOf(direct).find("\"hops\":[\"ef15\",\"f77b\"]"), std::string::npos) << dataOf(direct);
+  EXPECT_EQ(dataOf(direct).find("\"home\""), std::string::npos)
+      << "the reply did not come flooded, so nothing proved a way home: " << dataOf(direct);
+}
+
+// ---------------------------------------------------------------------------------------------
 // The result's log, one entry per line (task p1.10-38)
 //
 // `JobLog` joins its entries with a `'\n'`, as MeshMaster.Agent's `JobLog.Append` does, because

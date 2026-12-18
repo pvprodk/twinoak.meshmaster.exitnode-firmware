@@ -1,6 +1,6 @@
 # The fixtures that wait
 
-**Nineteen wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Twenty-one wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
 p4.58-282 carries word for word; the console's six of task p1.31-88, written
 from the contract text that repository's task p4.63-291 carries in the same
@@ -71,6 +71,21 @@ as the region load's five are; but a branch is not a contract, so the sync and
 the comparison against `master` are both still owed, exactly as they are for the
 log's three above.
 
+**The way home's two were written on 18 December, from the line, off a branch
+that was being written.** meshmaster.dk's task p4.65-297 was **in the working
+tree** of the clone beside this one while task p1.34-98 ran — `PathInfo.Home`
+already written in `src/MeshMaster.Contracts/JobTypes.cs` and not committed to
+any branch — so the two files here, `DiscoverResultPathHome.json` and
+`ClaimedJobPathHome.json`, are each their copied envelope with
+`,"home":[…]` inside its `path`, placed **after** `learnedAt` because that is
+where a C# record puts a property declared after its positional parameters.
+Nothing generated them: that repository's fixtures had not been regenerated, so
+unlike the region load's five and the access list's four these are a reading of
+the contract's own text and not its bytes. The comparison is owed twice over,
+and `ClaimedJobPathHome.json` may never get a twin at all — that task's
+deliverable 5 is a test that **no claim** carries the member — in which case the
+file stays here as the shape this firmware reads.
+
 `tools/sync-fixtures.ps1` does not touch this directory and
 [`MANIFEST.txt`](../contracts/MANIFEST.txt) does not list it. The copied tree is
 the contract and stays the contract: when the other side lands,
@@ -101,6 +116,8 @@ first item of the pile's `FOLLOWUPS.md`.
 | `JobResultReportRegionNone.json` | the same task, one whose closing line was answered `Unknown command`: `none`, and no `regions` | task p4.64-294 |
 | `JobResultReportRegionUnanswered.json` | the same task, one whose closing line went unanswered three times: `unanswered`, `unreachable`, and `failedAt` `request` | task p4.64-294 |
 | `RegionLoadReport.json` | the member itself, as a record of its own: `{state, tries, regions?}` | task p4.64-294 |
+| `DiscoverResultPathHome.json` | task p1.34-98, `path.home`: `DiscoverResult.json` with the member inside its `path`, **after** `learnedAt` | task p4.65-297 |
+| `ClaimedJobPathHome.json` | the same member in the same record on a claim: `ClaimedJob.json` with it inside **its** `path`. The server writes it in no claim yet, so this one may never get a generated twin | task p4.65-297 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and

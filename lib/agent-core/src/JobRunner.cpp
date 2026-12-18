@@ -28,6 +28,9 @@ namespace {
 #define g_pathHops (scratch_.pathHops)
 #define g_pathPtrs (scratch_.pathPtrs)
 #define g_pathBytes (scratch_.pathBytes)
+#define g_homeHops (scratch_.homeHops)
+#define g_homePtrs (scratch_.homePtrs)
+#define g_wayBack (scratch_.wayBack)
 #define g_claimPath (scratch_.claimPath)
 #define g_roundTrip (scratch_.roundTrip)
 #define g_snapshot (scratch_.snapshot)
@@ -57,23 +60,39 @@ int hexValue(char c) {
 // The claim's path hops as bytes, and the hash size they are written at (the hop hashes are hex,
 // so their length says it). Returns the hop count, or 0 when the path cannot be read - which is
 // also a known path of zero hops, a direct neighbour; `job.hasPath` tells the two apart.
-uint8_t pathToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+uint8_t hopsToBytes(const char hops[][kMaxHopHexLen + 1], int count, uint8_t* out, size_t cap, uint8_t& hashSize) {
   hashSize = 0;
-  if (!job.hasPath || job.pathCount <= 0) return 0;
-  const size_t width = std::strlen(job.pathHops[0]);
+  if (count <= 0) return 0;
+  const size_t width = std::strlen(hops[0]);
   if (width == 0 || width % 2 != 0 || width > 6) return 0;
   hashSize = static_cast<uint8_t>(width / 2);
   size_t n = 0;
-  for (int i = 0; i < job.pathCount; i++) {
-    if (std::strlen(job.pathHops[i]) != width || n + hashSize > cap) return 0;
+  for (int i = 0; i < count; i++) {
+    if (std::strlen(hops[i]) != width || n + hashSize > cap) return 0;
     for (size_t b = 0; b < hashSize; b++) {
-      const int hi = hexValue(job.pathHops[i][b * 2]);
-      const int lo = hexValue(job.pathHops[i][b * 2 + 1]);
+      const int hi = hexValue(hops[i][b * 2]);
+      const int lo = hexValue(hops[i][b * 2 + 1]);
       if (hi < 0 || lo < 0) return 0;
       out[n++] = static_cast<uint8_t>((hi << 4) | lo);
     }
   }
-  return static_cast<uint8_t>(job.pathCount);
+  return static_cast<uint8_t>(count);
+}
+
+uint8_t pathToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+  hashSize = 0;
+  if (!job.hasPath || job.pathCount <= 0) return 0;
+  return hopsToBytes(job.pathHops, job.pathCount, out, cap, hashSize);
+}
+
+// **The way home a claim named** (task p1.34-98), as bytes: `path.home`, in the order travelled.
+// 0 with `hashSize` 0 is a claim that named none this firmware can read, and a claim that named
+// an **empty** list is 0 with `job.hasPathHome` true - the way home of no hops, which a repeater
+// stores as *direct*.
+uint8_t homeToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+  hashSize = 0;
+  if (!job.hasPathHome || job.pathHomeCount <= 0) return 0;
+  return hopsToBytes(job.pathHomeHops, job.pathHomeCount, out, cap, hashSize);
 }
 
 bool startsWithOk(const char* text) { return text != nullptr && text[0] == 'O' && text[1] == 'K'; }
@@ -228,12 +247,30 @@ void JobRunner::tellTheWayBack(Context& ctx, const char* what) {
   // a row. The repeater keeps the path in flash with the entry, so nothing of this has to be told
   // twice while this exit node is up.
   if (ctx.job != nullptr) {
-    waysBack_.note(ctx.job->repeaterKey, g_claimPath, ctx.claimPathLen, ctx.hasClaimPath);
+    // **The row holds what really went out** (task p1.34-98), which the mesh hands back: the way
+    // out reversed, the own path of a flooded reply of this job, or the claim's `path.home`. So
+    // the question the row answers is *has this repeater been told this way back*, and a claim
+    // whose `home` changes is told again where one whose `home` is the same is not.
+    waysBack_.note(ctx.job->repeaterKey, told.path, told.pathLen, true);
   }
   // One line, with the reason in it: the job's log is 1 024 bytes and a second sentence costs a
-  // job its earliest evidence (JobLog, and task p1.10-47's own note about this).
-  g_log.add("way back%s: %u hop(s), %lu ms to clear", why, static_cast<unsigned>(told.hops),
-            static_cast<unsigned long>(told.clearMs));
+  // job its earliest evidence (JobLog, and task p1.10-47's own note about this). Where the way
+  // back is the way out reversed - every claim of today's shape, and every job before task
+  // p1.34-98 - it is the line it always was; the two clauses below are the two new cases.
+  if (told.narrowHomeIgnored) {
+    g_log.add("way back%s: %u hop(s), %lu ms to clear - the way home is 1 byte a hop, so the way out reversed "
+              "went instead (D-33)",
+              why, static_cast<unsigned>(told.hops), static_cast<unsigned long>(told.clearMs));
+  } else if (told.from == WayHome::Flood) {
+    g_log.add("way back%s: %u hop(s) the reply came home by, %lu ms to clear", why, static_cast<unsigned>(told.hops),
+              static_cast<unsigned long>(told.clearMs));
+  } else if (told.from == WayHome::Claim) {
+    g_log.add("way back%s: %u hop(s) the claim named as the way home, %lu ms to clear", why,
+              static_cast<unsigned>(told.hops), static_cast<unsigned long>(told.clearMs));
+  } else {
+    g_log.add("way back%s: %u hop(s), %lu ms to clear", why, static_cast<unsigned>(told.hops),
+              static_cast<unsigned long>(told.clearMs));
+  }
   // The hops have to be clear before the send that follows it, or the two race each other at the
   // first repeater. The figure is the mesh's own, from the packet's airtime and the delay a hop
   // adds; it is inside the slot this transaction already holds.
@@ -616,7 +653,7 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
     // **The way back, when it is owed** (task p1.33-97): before the first send to this repeater
     // along this path since this exit node started. A login is no longer there to hang it on, and
     // a reply the repeater cannot address is flooded by every repeater that hears it.
-    if (!waysBack_.holds(job.repeaterKey, g_claimPath, ctx.claimPathLen, ctx.hasClaimPath)) {
+    if (!waysBack_.holds(job.repeaterKey, g_wayBack, ctx.wayBackLen, ctx.hasWayBack)) {
       ctx.wayBackOwed = true;
       ctx.wayBackWhy = " (the first send to this repeater along this path)";
     }
@@ -641,9 +678,18 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
     // holds was told from the path the session was opened along; this claim names another, so a
     // reply along the old one would come back by hops this job is not using. It is told again
     // before the job's first send, and nothing is told when the path is the one it was.
-    if (!live->samePathAs(g_claimPath, ctx.claimPathLen, ctx.hasClaimPath)) {
+    const bool pathMoved = !live->samePathAs(g_claimPath, ctx.claimPathLen, ctx.hasClaimPath);
+    // **And a claim whose way home moved** (task p1.34-98). The path is what the session was
+    // opened along; `path.home` is what the repeater was told to answer **back** along, and a
+    // claim that names another one owes a telling of its own. The question goes to the table of
+    // ways back told, which holds what really went out - and it is asked **only** of a claim that
+    // names a way home at all, so a claim of today's shape reads exactly as it read before this
+    // task.
+    const bool homeMoved =
+        job.hasPathHome && !waysBack_.holds(job.repeaterKey, g_wayBack, ctx.wayBackLen, ctx.hasWayBack);
+    if (pathMoved || homeMoved) {
       ctx.wayBackOwed = true;
-      ctx.wayBackWhy = " again (the claim's path changed)";
+      ctx.wayBackWhy = pathMoved ? " again (the claim's path changed)" : " again (the claim's way home changed)";
     }
     return Outcome::Ok;
   }
@@ -1699,10 +1745,21 @@ Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from
   const bool hasPath = mesh_->hasPath();
   const int hopCount = hasPath ? mesh_->describePath(g_pathHops, kMaxClaimPathHops) : 0;
   for (int h = 0; h < hopCount; h++) g_pathPtrs[h] = g_pathHops[h];
+  // **And the way home, where the reply came flooded** (task p1.34-98). `hops` above is the way
+  // out, which is what the reply's payload named; this is the reply's **own** packet path, in the
+  // order it travelled and at the width it arrived in. A reply that did not come flooded proved
+  // none and the member is left out - a claim's `path.home` is not reported, because the server
+  // is the one that said it.
+  const bool hasHome = mesh_->wayHome() == WayHome::Flood;
+  const int homeCount = hasHome ? mesh_->describeWayHome(g_homeHops, kMaxClaimPathHops) : 0;
+  for (int h = 0; h < homeCount; h++) g_homePtrs[h] = g_homeHops[h];
   if (hasPath) {
     g_log.add("path of %d hop(s), learned from the %s", hopCount, source);
   } else {
     g_log.add("the login was answered and no route came back with its reply");
+  }
+  if (hasHome) {
+    g_log.add("the reply itself came home by %d hop(s), which is the way home", homeCount);
   }
   const uint32_t learnedAt = hasPath ? clock_->now() : 0;
   if (ctx.grantedBelowClass) {
@@ -1710,8 +1767,8 @@ Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from
     // follow would fail at this same login (task p3.5-41).
     g_log.add("the path is reported; the job is unauthorized, because an admin job that follows would fail at this "
               "same login");
-    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.grantedRole),
-                                  g_data, kDataCap);
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                  permissionName(ctx.grantedRole), g_data, kDataCap);
     return dataLen > 0 ? Outcome::Unauthorized : Outcome::Failed;
   }
   if (ctx.hasSession) {
@@ -1729,15 +1786,16 @@ Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from
       g_log.add("the %s session is open for %lu s: the next job for this repeater logs in again only if it has gone",
                 permissionName(ctx.sessionRole), static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
     }
-    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.sessionRole),
-                                  g_data, kDataCap);
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                  permissionName(ctx.sessionRole), g_data, kDataCap);
     return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
   }
   if (from == LoginResult::Refused) {
     g_log.add("the login was refused, which still taught the path - but an admin job through this exit node needs a "
               "password this repeater accepts");
   }
-  dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                nullptr, g_data, kDataCap);
   return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
 }
 
@@ -1769,7 +1827,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
         return learned(job, ctx, direct, kPathSourceLogin, dataLen);
       }
       if (direct == LoginResult::Failed || direct == LoginResult::Timeout) {
-        dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+        dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
         return direct == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
       }
       // Silence: the path may be stale, so it goes and the next login floods. A flood that is
@@ -1780,7 +1838,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
 
     const LoginResult flooded = loginOnce(job, ctx, material, "flooded login, for the path its reply comes back along");
     if (flooded == LoginResult::Failed || flooded == LoginResult::Timeout) {
-      dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+      dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
       return flooded == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
     }
     if (flooded == LoginResult::Ok || flooded == LoginResult::Refused) {
@@ -1794,7 +1852,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
   // by now (or the claim carried nothing to log in with), so a second flood of a different shape
   // is not worth two.
   if (!spend(job, ctx)) {
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Timeout;
   }
   uint32_t tag = 0;
@@ -1804,7 +1862,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
   ctx.rememberTag(tag);  // a request of this job's, like any other (task p1.10-47)
   if (sent == SendResult::Failed) {
     g_log.add("path discovery request: the packet could not be built");
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Failed;
   }
   char shape[48];
@@ -1821,7 +1879,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
     return learned(job, ctx, LoginResult::NoReply, kPathSourceDiscovery, dataLen);
   }
   g_log.add("path discovery request, the last resort (some firmware never answers it): no reply (%s)", shape);
-  dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
   return Outcome::Unreachable;
 }
 
@@ -1880,7 +1938,7 @@ Outcome JobRunner::runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& da
     g_log.add("this exit node cannot flood in the scope the job named ('%s'): nothing was sent, and this board's own "
               "scope is untouched",
               job.floodScope);
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Unsupported;
   }
   // Scoped while this lives, and the name dropped when it dies - sent or not.
@@ -1898,7 +1956,7 @@ Outcome JobRunner::runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& da
   // every road out of this handler leaves the same nothing behind.
   sessions_.invalidate(job.repeaterKey);
   if (flooded == LoginResult::Failed || flooded == LoginResult::Timeout) {
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return flooded == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
   }
   if (flooded == LoginResult::Ok || flooded == LoginResult::Refused) {
@@ -1908,7 +1966,7 @@ Outcome JobRunner::runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& da
   }
   // Silence, which on stock firmware is also a password it would not take: `unreachable`, and the
   // job is over.
-  dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
   return Outcome::Unreachable;
 }
 
@@ -2554,6 +2612,41 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     size_t width = static_cast<size_t>(hops) * hashSize;
     if (width > sizeof g_claimPath) width = sizeof g_claimPath;
     std::memcpy(g_claimPath, g_pathBytes, width);
+  }
+  // **The claim's `path.home`, and the way back this job would tell** (task p1.34-98).
+  //
+  // The claim's `home` is handed to the mesh, which tells it **as it is** in place of the way out
+  // reversed: it is already in the order a repeater sends along. A `home` this firmware cannot
+  // read hop for hop is handed over at all, because half a path is a path to nowhere - the way
+  // out reversed stands, which is what every claim got before this task.
+  //
+  // And `g_wayBack` is what the way back **would** be if it went now: the claim's `home`, or the
+  // claim's path reversed. That is what the table of ways back told is asked about before the
+  // first send of a job that makes no login, and a row it writes afterwards holds what really
+  // went out (`tellTheWayBack` above).
+  std::memset(g_wayBack, 0, sizeof g_wayBack);
+  ctx.hasWayBack = false;
+  ctx.wayBackLen = 0;
+  uint8_t homeSize = 0;
+  const uint8_t homeHopCount = homeToBytes(job, g_wayBack, sizeof g_wayBack, homeSize);
+  const bool homeRead = job.hasPathHome && (job.pathHomeCount == 0 || homeHopCount == job.pathHomeCount);
+  if (homeRead) {
+    mesh_->setClaimWayHome(g_wayBack, homeHopCount, homeSize > 0 ? homeSize : 1);
+    ctx.hasWayBack = true;
+    ctx.wayBackLen = static_cast<uint8_t>(((homeSize > 0 ? homeSize - 1 : 0) << 6) | homeHopCount);
+    g_log.add("the claim names the way home: %d hop(s), told as they are and not reversed", job.pathHomeCount);
+  } else {
+    if (job.hasPathHome) {
+      g_log.add("the claim's way home could not be read hop for hop: the way out reversed stands");
+    }
+    std::memset(g_wayBack, 0, sizeof g_wayBack);
+    ctx.hasWayBack = ctx.hasClaimPath;
+    ctx.wayBackLen = ctx.claimPathLen;
+    if (hops > 0 && hashSize > 0 && static_cast<size_t>(hops) * hashSize <= sizeof g_wayBack) {
+      for (uint8_t i = 0; i < hops; i++) {
+        std::memcpy(&g_wayBack[i * hashSize], &g_pathBytes[(hops - 1 - i) * hashSize], hashSize);
+      }
+    }
   }
   g_log.add("path %s", mesh_->hasPath() ? "from the server" : "unknown: the mesh floods");
   // The local door (IMesh::answersLocally, task p1.10-40), said once on the job's page: this is
@@ -3201,6 +3294,9 @@ void JobRunner::describeFlood(char* out, size_t cap) const {
 #undef g_pathPtrs
 #undef g_pathBytes
 #undef g_claimPath
+#undef g_homeHops
+#undef g_homePtrs
+#undef g_wayBack
 #undef g_roundTrip
 #undef g_snapshot
 #undef g_acl

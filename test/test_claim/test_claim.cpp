@@ -249,6 +249,11 @@ TEST(Claim, TheFixtureJobReadsFieldForField) {
   ASSERT_EQ(job.pathCount, 2);
   EXPECT_STREQ(job.pathHops[0], "a1");
   EXPECT_STREQ(job.pathHops[1], "7f");
+  // And no way home: this server writes `path.home` in no claim yet (meshmaster.dk's task
+  // p4.65-297, deliverable 5), so every claim on the air reads exactly as it read before task
+  // p1.34-98.
+  EXPECT_FALSE(job.hasPathHome);
+  EXPECT_EQ(job.pathHomeCount, 0);
   EXPECT_STREQ(job.idempotencyKey, "schedule:17:status:2026-09-18T10:00Z");
   ASSERT_EQ(job.groupCount, 1);
   EXPECT_EQ(job.groupWith[0], 12346);
