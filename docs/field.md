@@ -372,6 +372,15 @@ WiFi drops under it, and `update fetch` begins it again
 list under one name and two addresses, one per link; a reservation for the cable
 is made by the address on the `cable` line.
 
+**The boot starts the network whether WiFi starts or not.** On a board whose
+cable carries from boot the WiFi driver is never started — but the network layer
+under both links, which is what resolves a server's name, is started at every
+boot on every board. Release 0.7.16 restarted an M7 on a cable a few seconds
+after boot for want of it (`Panic / exception reset` in the update journal, and
+the trial put the old firmware back); this firmware does not. If a board on a
+cable ever prints `wifi: the core's network layer would not start`, it has no
+network on either link and that line is the one to copy back.
+
 ## 7. Pulling the log ring
 
 ```console
@@ -1230,7 +1239,8 @@ Open the port at **115 200 baud**. Expect the banner, then a `>` prompt.
 - [ ] **⚠ The boot's last line.** The last line `setup()` prints is
       `stack: loop task: 16384 bytes, the least ever free N`. Seeing it means
       the whole of `setup()` ran: no panel, the radio up, the identity made, the
-      watchdog armed, the updater's record read, the cable's driver started.
+      watchdog armed, the updater's record read, the core's network layer and
+      then the cable's driver started.
       Copy the **whole boot log** back once — it is a few dozen lines and it is
       the single most useful thing from this board.
 
@@ -1396,7 +1406,10 @@ is printed by nothing afterwards). Nothing joins: the log says
 `off, the cable carries; <ssid> is the fallback and the driver is stopped (0
 connects, 0 drops)` **at once**, because **only ever one interface is up** and
 while the cable carries the station is not merely down — its driver is not
-running at all (task p1.31-91).
+running at all (task p1.31-91). What *is* running, driver or no driver, is the
+network layer the names are resolved through: it is started at every boot on
+every board (task p1.35-100), so a board on a cable reaches the server without
+the WiFi driver ever having been up.
 
 Then **pull the cable**.
 
