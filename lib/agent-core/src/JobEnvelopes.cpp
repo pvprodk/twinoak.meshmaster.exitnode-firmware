@@ -489,6 +489,21 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
           job.pathCount++;
         }
       }
+      // **`path.home`** (task p1.34-98): `PathInfo.Home`, the member of the very same record,
+      // read exactly as `hops` is - the hops in the order travelled, at the width they came in,
+      // and an empty list kept as the way home of no hops it is. The member is **last** of the
+      // record (`hops`, `source`, `learnedAt`, `home`), which is where a C# record puts a
+      // property declared after its positional parameters.
+      JsonArrayConst home = path["home"];
+      if (!home.isNull()) {
+        job.hasPathHome = true;
+        for (JsonVariantConst hop : home) {
+          const char* text = hop.as<const char*>();
+          if (text == nullptr || job.pathHomeCount >= kMaxClaimPathHops) continue;
+          copyText(text, job.pathHomeHops[job.pathHomeCount], sizeof job.pathHomeHops[0]);
+          job.pathHomeCount++;
+        }
+      }
     }
 
     copyText(j["idempotencyKey"], job.idempotencyKey, sizeof job.idempotencyKey);

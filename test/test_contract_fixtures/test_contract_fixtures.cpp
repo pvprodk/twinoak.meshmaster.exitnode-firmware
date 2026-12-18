@@ -413,6 +413,32 @@ const char kJobResultReportLoginAfterSilence[] =
     " 2 tries: no reply; blank login try 1: ok (admin); status req 1 try; 9.1 s\",\"repeaterClockS\":"
     "1763038890,\"agentClockS\":1763038800,\"login\":\"afterSilence\"}\n";
 
+// **The way home a flood proved** (task p1.34-98; meshmaster.dk's task p4.65-297, which was being
+// written in the clone beside this one while this task ran). The reply to a flooded request carries
+// two paths: its payload names the hops the request went **out** by, and the packet itself arrives
+// with the hops it came **home** by, in the order travelled - not to be reversed. `PathInfo.Home` is
+// that second path, and it is a property declared **after** that record's three positional
+// parameters, which is where a C# record puts one: so the member is written after `hops`, `source`
+// and `learnedAt` and not beside `hops`, and the contract's own sample shows it beside `hops` only
+// because that sample carries neither of the middle two.
+//
+// `DiscoverResultPathHome` is `DiscoverResult.json` with the member inside its `path`;
+// `ClaimedJobPathHome` is `ClaimedJob.json` with the member inside **its** `path`, which is the same
+// record. That second one is the shape this firmware **reads**, and the server writes it in no claim
+// at all yet - its task's deliverable 5 is a test that it does not - so it waits here for a
+// generated twin that does not exist yet and may never: the report says so.
+const char kDiscoverResultPathHome[] =
+    "{\"path\":{\"hops\":[\"a1\",\"7f\"],\"source\":\"login\",\"learnedAt\":\"2026-09-18T10:12:0"
+    "0Z\",\"home\":[\"7f\",\"a1\"]},\"loggedInAs\":\"admin\"}\n";
+
+const char kClaimedJobPathHome[] =
+    "{\"id\":12345,\"type\":\"status\",\"repeater\":{\"id\":17,\"label\":\"Grenaa Chimney #1\",\"publ"
+    "icKey\":\"a1b2\"},\"credentialClass\":\"guest\",\"leaseUntil\":\"2026-09-18T10:02:03Z\",\"timeou"
+    "ts\":{\"perHopMs\":8000,\"loginMs\":16000},\"payload\":{},\"credential\":{\"guestPassword\":\"gu"
+    "est-pw-sample\"},\"path\":{\"hops\":[\"a1\",\"7f\"],\"source\":\"advert\",\"learnedAt\":\"2026-0"
+    "9-18T10:00:00Z\",\"home\":[\"7f\",\"a1\"]},\"idempotencyKey\":\"schedule:17:status:2026-09-18T10"
+    ":00Z\",\"groupWith\":[12346]}\n";
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
     {"HeartbeatConsole.json", kHeartbeatConsole},
@@ -433,6 +459,8 @@ const std::vector<Waiting> kWaiting = {
     {"ClaimedJobLoginNone.json", kClaimedJobLoginNone},
     {"JobResultReportLoginNone.json", kJobResultReportLoginNone},
     {"JobResultReportLoginAfterSilence.json", kJobResultReportLoginAfterSilence},
+    {"DiscoverResultPathHome.json", kDiscoverResultPathHome},
+    {"ClaimedJobPathHome.json", kClaimedJobPathHome},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -561,6 +589,40 @@ TEST(WaitingFixtures, TheAccessListsFourAreTheirEnvelopesWithTheMemberLast) {
   // And the claim's pair is an `acl` pair at admin, which is what earns the word at all.
   EXPECT_NE(std::string::npos, claim.find("\"credentialClass\":\"acl\""));
   EXPECT_NE(std::string::npos, claim.find("\"credential\":{\"acl\":3}"));
+}
+
+// **The way home's two are their envelopes with the member inside the `path` record** (task
+// p1.34-98). `hops` is the way out and `home` the way home, and because `PathInfo.Home` is declared
+// after that record's positional parameters the member lands after `learnedAt` - the last of the
+// four and not the second. The same record carries it in a result and in a claim, which is why the
+// two waiting files are the two envelopes that hold one.
+TEST(WaitingFixtures, TheWayHomesTwoAreTheirEnvelopesWithTheMemberLastOfThePath) {
+  const std::string result = read_file(ahead_dir() / "DiscoverResultPathHome.json");
+  const std::string claim = read_file(ahead_dir() / "ClaimedJobPathHome.json");
+  const std::string baseResult = read_file(fixtures_dir() / "DiscoverResult.json");
+  const std::string baseClaim = read_file(fixtures_dir() / "ClaimedJob.json");
+  for (const std::string* one : {&result, &claim, &baseResult, &baseClaim}) {
+    ASSERT_FALSE(one->empty()) << "run tools/sync-fixtures.ps1";
+  }
+
+  // Each waiting file is its copied envelope with the member inserted before the `path` object's
+  // closing brace, and nothing else moved.
+  const std::string resultHome = ",\"home\":[\"7f\",\"a1\"]";
+  const std::string claimHome = ",\"home\":[\"7f\",\"a1\"]";
+  const std::string resultPathEnd = "2026-09-18T10:12:00Z\"}";
+  const std::string claimPathEnd = "2026-09-18T10:00:00Z\"}";
+  std::string wantResult = baseResult;
+  std::string wantClaim = baseClaim;
+  ASSERT_NE(std::string::npos, wantResult.find(resultPathEnd));
+  ASSERT_NE(std::string::npos, wantClaim.find(claimPathEnd));
+  wantResult.replace(wantResult.find(resultPathEnd), resultPathEnd.size(), "2026-09-18T10:12:00Z\"" + resultHome + "}");
+  wantClaim.replace(wantClaim.find(claimPathEnd), claimPathEnd.size(), "2026-09-18T10:00:00Z\"" + claimHome + "}");
+  EXPECT_EQ(wantResult, result) << "DiscoverResultPathHome.json is no longer DiscoverResult.json plus the member";
+  EXPECT_EQ(wantClaim, claim) << "ClaimedJobPathHome.json is no longer ClaimedJob.json plus the member";
+
+  // And the member is **after** `learnedAt` in both, which is the order the record declares.
+  EXPECT_LT(result.find("\"learnedAt\""), result.find("\"home\""));
+  EXPECT_LT(claim.find("\"learnedAt\""), claim.find("\"home\""));
 }
 
 TEST(WaitingFixtures, NoneOfThemIsInTheCopiedTreeOrItsManifest) {

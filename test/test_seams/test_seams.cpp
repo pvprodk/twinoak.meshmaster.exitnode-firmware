@@ -292,6 +292,17 @@ TEST(Seams, NothingIsSentFromInsideOnPeerPathRecvAndTheWayBackIsTheRunnersSend) 
   EXPECT_EQ(body.find("sendDirect("), std::string::npos);
   EXPECT_EQ(body.find("createPathReturn("), std::string::npos);
 
+  // **And the handler is where the way home is kept** (task p1.34-98): the packet's own path,
+  // read off a **flooded** packet only - a direct one has had each hop take itself off the front -
+  // and still nothing is sent from in here.
+  EXPECT_NE(body.find("pkt->isRouteFlood()"), std::string::npos)
+      << "the way home is kept off a flooded path return and no other";
+  EXPECT_NE(body.find("homeFrom_ = WayHome::Flood;"), std::string::npos);
+  EXPECT_NE(iface.find("virtual WayHome wayHome() const { return WayHome::Reversed; }"), std::string::npos)
+      << "the default proves none, so a mesh that overrides nothing tells the way out reversed as it did";
+  EXPECT_NE(iface.find("enum class WayHome : uint8_t { Reversed, Flood, Claim };"), std::string::npos)
+      << "the three words of meshmaster.dk's pathHomeFrom, and no fourth";
+
   // And the one that does send it goes through the same door every other frame of a job does.
   const size_t tell = mesh.find("IMesh::WayBack AgentMesh::tellTheWayBack()");
   ASSERT_NE(tell, std::string::npos);
@@ -299,6 +310,11 @@ TEST(Seams, NothingIsSentFromInsideOnPeerPathRecvAndTheWayBackIsTheRunnersSend) 
   ASSERT_NE(tellEnd, std::string::npos);
   const std::string told = withoutComments(mesh.substr(tell, tellEnd - tell));
   EXPECT_NE(told.find("createPathReturn(peer_"), std::string::npos);
+  // The way back it names is the way home where one is held and the way out reversed where none
+  // is, and a way home of one-byte hashes is told by nothing at all (D-33).
+  EXPECT_NE(told.find("if (homeFrom_ != WayHome::Reversed) {"), std::string::npos);
+  EXPECT_NE(told.find("if (homeSize < kFloodPathHashSize) {"), std::string::npos)
+      << "D-33: one byte a hop is kept as evidence and sent along by nothing";
   EXPECT_NE(told.find("dispatch(pkt)"), std::string::npos);
   EXPECT_EQ(told.find("sendFlood"), std::string::npos) << "a way back is told along a path or not at all";
 

@@ -48,6 +48,30 @@ constexpr size_t kMeshPathCap = 64;        // a path's hashes, a trace's hashes 
 // a learned path keeps the width it was learned at. The why is at `floodPathHashSize()`.
 constexpr uint8_t kFloodPathHashSize = 2;
 
+// **The widest way back this interface hands back to its caller**, in bytes: `kMaxClaimPathHops`
+// (8) hops of three, which is the widest path a claim can carry and therefore the widest this
+// library holds anywhere. `agent/Sessions.h`'s `kWayBackPathCap` is this same number and a
+// static_assert there holds the two together.
+constexpr size_t kWayBackPathBytes = 24;
+
+// **Where the way back told came from** (task p1.34-98) - meshmaster.dk's task p4.65-297's
+// `pathHomeFrom`, in its own three words.
+//
+// `Reversed` is the way out read backwards, which is what every mesh told before this task and
+// what a way home of one-byte hashes still earns (D-33). `Flood` is the own path of a flooded
+// reply of this job - the hops it came home by, in the order travelled, which is the one way home
+// anything has proved. `Claim` is the claim's `path.home`.
+enum class WayHome : uint8_t { Reversed, Flood, Claim };
+
+inline const char* wayHomeName(WayHome from) {
+  switch (from) {
+    case WayHome::Flood: return "flood";
+    case WayHome::Claim: return "claim";
+    case WayHome::Reversed: break;
+  }
+  return "reversed";
+}
+
 struct MeshCounters {
   uint32_t rx = 0;             // every frame that parsed
   uint32_t rxByType[16] = {};  // by payload type (0x00..0x0F, MeshCore's PAYLOAD_TYPE_*)
@@ -317,6 +341,19 @@ class IMesh {
     How how = How::NotTold;
     uint8_t hops = 0;      // the hops the way back names; 0 is the empty path of a direct pair
     uint32_t clearMs = 0;  // how long the packet needs to clear those hops, by this mesh's figures
+    // **Which of the three ways home this telling named** (task p1.34-98). `Reversed` for every
+    // mesh that chooses none, which is what the default below is.
+    WayHome from = WayHome::Reversed;
+    // **A way home was known and is one byte a hop, so the way out reversed went instead** (D-33:
+    // a path narrower than two bytes is kept as evidence and used for nothing). Only ever true
+    // with `from == WayHome::Reversed`, and what the job's log says the reason by.
+    bool narrowHomeIgnored = false;
+    // **The path exactly as it went out**: the encoded `path_len` byte (6 bits of hop count, 2 of
+    // hop width) and its bytes, so that the caller can remember what this repeater was told
+    // without knowing how the mesh chose it - which is what the table of task p1.33-97 holds. A
+    // `pathLen` of 0 with `how == Told` is the empty path of a direct pair.
+    uint8_t pathLen = 0;
+    uint8_t path[kWayBackPathBytes] = {};
   };
 
   // **Tell this job's repeater the way back to this exit node** (task p1.21-71), so that the
@@ -351,6 +388,41 @@ class IMesh {
   // repeater-v2 unit's Walter, whose link protocol has no request for it - compiles and behaves
   // exactly as it did, and the library says one sentence about it in the job's log.
   virtual WayBack tellTheWayBack() { return WayBack(); }
+
+  // ------------------------------------------------ the way home a flood proved (task p1.34-98)
+  //
+  // **The reply to a flooded request carries two paths.** Its payload names the hops the request
+  // went **out** by, which is what `describePath()` above answers and what `hasPath()` becomes
+  // true from. The packet itself arrives with the hops it came **home** by, in the order
+  // travelled - the order a repeater sends along - and it is **not** to be reversed. Stock
+  // MeshCore answers a flooded path return with `createPathReturn(..., pkt->path, pkt->path_len,
+  // ...)`, which is that second path (`src/Mesh.cpp` ~L174-178 at the pin); this library told the
+  // first one reversed and threw the second away, so the way out was proven by the flood and the
+  // way home was assumed to be the same hops backwards.
+  //
+  // These three are that second path. `wayHome()` says whether one is held and where it came
+  // from; `Reversed` is "nothing proved one", which is every mesh that overrides nothing.
+  // `describeWayHome()` is the hops as hex, in the order travelled - **zero** of them with
+  // `wayHome() != Reversed` is a reply heard with no hop between, which is a way home and not the
+  // absence of one. A mesh that keeps one makes `tellTheWayBack()` tell it instead of the way
+  // out reversed, and says so in `WayBack::from`.
+  virtual WayHome wayHome() const { return WayHome::Reversed; }
+  virtual int describeWayHome(char hops[][8], int max) const {
+    (void)hops;
+    (void)max;
+    return 0;
+  }
+
+  // **The way home a claim named** (`path.home`), set once before the job's first send, in the
+  // hop hashes the claim carries and at their own width. A mesh keeps it exactly as
+  // `beginJob`'s path is kept and tells it in place of the way out reversed; a flooded reply of
+  // the job itself replaces it, because that one is proved and this one is told. Called only
+  // where the claim carried the member, so the default needs to do nothing at all.
+  virtual void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) {
+    (void)hashes;
+    (void)hopCount;
+    (void)hashSize;
+  }
 
   // A login as ourselves (EXIT-NODES §7). With `password` empty or nullptr it is the ACL login,
   // which offers the repeater our own key and no secret at all; with one it is the guest or

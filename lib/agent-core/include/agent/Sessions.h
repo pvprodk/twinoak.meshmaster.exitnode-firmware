@@ -83,6 +83,9 @@ struct RepeaterSession {
 // The path is at most `kMaxClaimPathHops` hops of three bytes, which is the widest a claim can
 // carry; `pathLen` is the encoded `path_len` byte MeshCore uses, as `RepeaterSession` keeps it.
 constexpr size_t kWayBackPathCap = static_cast<size_t>(kMaxClaimPathHops) * 3;
+// And it is the same number `IMesh::WayBack` hands a told path back in (task p1.34-98), because
+// the row below is written from that path and from nothing else.
+static_assert(kWayBackPathCap == kWayBackPathBytes, "the table holds exactly what a telling hands back");
 
 struct WayBackTold {
   char key[kPublicKeyHexLen + 1] = {0};

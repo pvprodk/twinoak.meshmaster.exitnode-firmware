@@ -109,6 +109,14 @@ class Job {
     hasPath_ = false;
     return *this;
   }
+  // **`path.home`: the way back the claim names** (task p1.34-98), beside `hops`, which is the
+  // way out. The hops in the order travelled homewards, and **not** to be reversed. An empty list
+  // is a way home of no hops at all, which is why this takes a vector and a switch of its own.
+  Job& withWayHome(std::vector<std::string> hops) {
+    home_ = std::move(hops);
+    hasHome_ = true;
+    return *this;
+  }
   Job& groupedWith(long long other) {
     group_.push_back(other);
     return *this;
@@ -179,7 +187,19 @@ class Job {
         if (i > 0) out += ",";
         out += "\"" + hops_[i] + "\"";
       }
-      out += "],\"source\":\"advert\",\"learnedAt\":\"" + iso(lease_ - 120) + "\"}";
+      out += "],\"source\":\"advert\",\"learnedAt\":\"" + iso(lease_ - 120);
+      // Last of the record, as `PathInfo` has it: a C# record puts a property declared after its
+      // positional parameters after them all (task p1.34-98).
+      if (hasHome_) {
+        out += "\",\"home\":[";
+        for (size_t i = 0; i < home_.size(); i++) {
+          if (i > 0) out += ",";
+          out += "\"" + home_[i] + "\"";
+        }
+        out += "]}";
+      } else {
+        out += "\"}";
+      }
     }
     out += ",\"idempotencyKey\":\"" + idempotency_ + "\"";
     if (!group_.empty()) {
@@ -215,6 +235,8 @@ class Job {
   int perHopMs_ = 4000;
   int loginMs_ = 8000;
   std::string payload_ = "{}";
+  std::vector<std::string> home_;
+  bool hasHome_ = false;
   std::string adminPassword_;
   std::string guestPassword_;
   std::string newPassword_;

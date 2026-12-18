@@ -571,8 +571,8 @@ path two minutes later had two logins unanswered. Ebeltoft answered a login, a
 status and a telemetry request in each of seven hours that morning and its
 `sentDirect` moved by **five** in all.
 
-**What a way back is.** The hops of the path this job holds, in the **opposite
-order**, at the width the path carried:
+**What a way back is** — *where nothing has proved otherwise.* The hops of the
+path this job holds, in the **opposite order**, at the width the path carried:
 
 - a direct packet is routed by the **front** of its path — each hop matches
   `path[0]` against itself and then takes itself off (`src/Mesh.cpp` ~L88–105) —
@@ -592,6 +592,57 @@ as `Mesh::onRecvPacket` makes one for a client's flood (`src/Mesh.cpp`
 ~L174–178): `createPathReturn` to the peer with that reversed path as its
 payload, no extra payload, sent **direct** along the path the job holds. The
 whole of it is `AgentMesh::tellTheWayBack`.
+
+**And where something has: the way home a flood proved** (unreleased, task
+p1.34-98). The reply to a flooded request carries **two** paths, and until that
+task this library kept one of them:
+
+- its **payload** names the hops the request went **out** by — that is what the
+  repeater copied out of our flood and answered with
+  (`createPathReturn(sender, secret, packet->path, packet->path_len, …)`,
+  `examples/simple_repeater/MyMesh.cpp` ~L731–734 at the pin). It is what
+  `hasPath()` becomes true from and what `describePath()` answers;
+- the **packet itself** arrives with the hops it came **home** by, appended one
+  at a time in the order travelled by every repeater that forwarded it
+  (`routeRecvPacket`, `src/Mesh.cpp` ~L344–356). That order is the order a
+  repeater sends along, so it is **not** to be reversed. Stock MeshCore's own
+  client answers a flooded path return with exactly it.
+
+So the way out was proven by the flood and the way home was *assumed* to be the
+same hops backwards — which it is only where the link carries alike both ways.
+Three methods of `IMesh` keep it, all three with bodies and all three optional:
+
+| | |
+|---|---|
+| `wayHome()` | `Reversed`, `Flood` or `Claim`: whether a way home is held and where it came from. `Reversed` is *nothing proved one*, which is the default and what every mesh was |
+| `describeWayHome(hops, max)` | those hops as hex, in the order travelled. **Zero** of them with `wayHome()` not `Reversed` is a reply heard with **no hop between**, which is a way home and not the absence of one |
+| `setClaimWayHome(hashes, hopCount, hashSize)` | the way home a **claim** named (`path.home`), set once before the job's first send. A flooded reply of the job itself replaces it: that one is proved and this one is told |
+
+`tellTheWayBack()` then tells the way home where one is held, **as it is**, and
+says which in `WayBack::from` — and the way out reversed where none is. Two
+limits:
+
+- **one byte a hop is never told** (D-33: one byte is shared by many repeaters,
+  and three of the Kjellerup repeaters begin `8620`, `8621` and `8623`). Such a
+  path is kept as evidence, reported, and sent along by nothing; the way out
+  reversed goes instead and the job's log says why;
+- a way home of more than `kWayBackPathBytes` (24) bytes is not kept at all,
+  because that is the widest path this library carries anywhere — eight hops of
+  three bytes, which is the widest a claim can hold.
+
+`WayBack` also hands back the path exactly as it went out (`pathLen` and
+`path`), which is what the table of [§3.11](#311-a-job-the-server-marks-login-none)
+remembers this repeater was told: so the question that table answers is *has
+this repeater been told **this** way back*, and a claim whose `path.home`
+changes is told again where one whose `home` is the same is not.
+
+**And a `discover` and a `route.flood` report it.** `DiscoverResult`'s `path`
+gains `home` beside `hops` — the packet's own path as it arrived, at the width
+it arrived in, an empty list where it was heard with no hop between, and
+**absent** where the reply did not come flooded. It is written **last** of that
+record (`hops`, `source`, `learnedAt`, `home`), which is where `PathInfo`
+declares it. `writeDiscoverResult` therefore takes three parameters it did not:
+a consumer that calls it directly has a compile error and one line to fix.
 
 **`clearMs` is yours.** The library waits exactly what you return before the send
 that follows, because the two packets would otherwise race each other at the
@@ -1993,7 +2044,7 @@ your half of each needs one of yours.
 | **A password is in RAM for the job and gone** | The claim is parsed in place and the credential lands in the job's own fixed buffer and nowhere else; it is wiped when the claim ends, whatever happened. `Credential.ThePasswordIsHeldInAFixedBufferAndWipedToZeros`, `Credential.TheRunnerWipesTheCredentialAfterEveryJob`, `Credential.NoModuleThePasswordPassesThroughNamesTheStoreOrAFileSystem` (a grep of every module it passes through for an NVS or file-system API), and `RunnerTest.TheCredentialBytesAreZeroAfterTheJob`, which reads the bytes back through the pointer the fake server was handed | Your `sendLogin` must wipe the plaintext as soon as the packet is encrypted and **keep no copy** — not in a link buffer, not in a retry cache, not in a log. At most 15 bytes of it are ever sent; a stored password longer than that is a lock-out, which the library says in a log line and reports `unreachable` |
 | **One send per command** | A write is sent once, whatever comes back: an apply's commands in order with strictly increasing sender timestamps, stopped at the first refusal or silence, and a CLI line never retried. **Where the rail ends** (unreleased, task p1.21-71): it is a rail about **commands** — a line or a request that *changes* a repeater, where a second send is a second change. A **way back** ([§3.9](#39-the-way-back-and-how-a-reply-came-home)) is not one: it changes nothing but where that repeater addresses its replies, and told twice it is the same way back. So the library tells one before every direct login and once more when a reply came home flooded, and that is not the rail broken but the rail's edge. A job the server marks `login: none` (§3.11, unreleased) tells one before its **first** send for the same reason — it makes no login, so no login can carry one — and under the same limit: still at most two a job, nothing awaited and nothing retried. What still holds of it there: nothing **awaits** a way back, nothing **retries** it on a silence, and it is at most two a job. `RunnerTest.ACliLineIsSentOnceAndNeverRetried`, `RunnerTest.AConfigApplySendsEachCommandOnceAndReadsBackWhatItTouched`, and `RunnerTest.OneSendPerCommandTheMinimumGapAndThePerMinuteCapAreHeldByTheClock`, which reads every send out of the fake with the clock's time against it | **The library's pacing assumes your mesh sends exactly what it was asked, once.** A transport that retries a datagram by itself turns one `set` into two changes. If your link has a retry, it must be a retry of the *link* frame and not of the mesh packet |
 | **TLS is verified** | **The library cannot check this and does not try.** It has no socket. `test_tls_policy` greps this whole tree — `src/`, `test/`, `tools/`, `docs/`, `lib/`, the workflows, `platformio.ini` and `README.md` — for every way of skipping certificate verification, and the pinned root is held to ISRG Root X1 (`TlsPolicy.NothingInTheTreeSkipsCertificateVerification`, `TlsPolicy.ThePinnedRootIsIsrgRootX1`) | Your `IUplink` verifies the chain, against a root you ship. Write the same grep over your own tree; it is twenty lines and it is the only thing standing between a field unit and a man in the middle |
-| **Path hashes are two bytes or more, never one** | The library never chooses a width for a flood — it passes through the width the claim carried — and it refuses a three-byte path for a trace before a packet is built (`Trace.ThePathHashSizesATracePacketCanCarryAreThePowersOfTwo`, `RunnerTest.ATraceAlongThreeByteHashesIsUnsupportedAtNoTransaction`). The one width it does choose is **a trace to a direct neighbour**, where no hop was learned, and that one is **the board's own**: it asks `floodPathHashSize()` and uses the answer, which defaults to two bytes (`RunnerTest.ATraceToADirectNeighbourGoesAtTheBoardsWidth`, `Seams.TheMeshTellsTheLibraryTheWidthItFloodsAt`) | Every flood **your** mesh originates uses two-byte path hashes or wider (`AgentMesh::kFloodPathHashSize` is this board's), and `floodPathHashSize()` answers that same number. One-byte hashes let two repeaters that share a first byte both repeat a direct packet; the first bench showed a five-hop path of them, and job 20005 a trace hop that three repeaters could have sent (D-33) |
+| **Path hashes are two bytes or more, never one** | The library never chooses a width for a flood — it passes through the width the claim carried — and since task p1.34-98 a way home of **one-byte** hashes is kept as evidence, reported, and told to no repeater: the way out reversed goes instead and the job's log says why (`RunnerTest.AFloodedReplyOfOneByteHashesEarnsTheWayOutReversedAndTheLogSaysWhy`). It refuses a three-byte path for a trace before a packet is built (`Trace.ThePathHashSizesATracePacketCanCarryAreThePowersOfTwo`, `RunnerTest.ATraceAlongThreeByteHashesIsUnsupportedAtNoTransaction`). The one width it does choose is **a trace to a direct neighbour**, where no hop was learned, and that one is **the board's own**: it asks `floodPathHashSize()` and uses the answer, which defaults to two bytes (`RunnerTest.ATraceToADirectNeighbourGoesAtTheBoardsWidth`, `Seams.TheMeshTellsTheLibraryTheWidthItFloodsAt`) | Every flood **your** mesh originates uses two-byte path hashes or wider (`AgentMesh::kFloodPathHashSize` is this board's), and `floodPathHashSize()` answers that same number. One-byte hashes let two repeaters that share a first byte both repeat a direct packet; the first bench showed a five-hop path of them, and job 20005 a trace hop that three repeaters could have sent (D-33) |
 | **The contract is the .NET agent's** | Every envelope is held byte for byte against `MeshMaster.Contracts`' own fixtures — `test_contract_fixtures`, `test_envelopes`, `test_job_results`, `test_config_read`, `test_claim`. There is one dialect and a second one is a bug however well it works | Post the bytes the library wrote, unchanged (§4) |
 
 ## 9. The fixtures are the wire contract

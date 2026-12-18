@@ -128,6 +128,13 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   // like any other. Nothing of it is awaited - it is not a command (agent/IMesh.h).
   WayBack tellTheWayBack() override;
 
+  // **The way home a flood proved** (task p1.34-98): the own path of a flooded path return, kept
+  // in the order it arrived and never reversed, or the one a claim named. `describeWayHome`
+  // writes those hops as hex for the result's `path.home`.
+  WayHome wayHome() const override { return homeFrom_; }
+  int describeWayHome(char hops[][8], int max) const override;
+  void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) override;
+
   // The login reply carries no tag of ours (`tag` is left 0: the next RESPONSE from the peer);
   // the timestamp in the packet is what the repeater judges replays by and nothing else.
   SendResult sendLogin(const char* password, uint32_t& tag) override;
@@ -348,6 +355,14 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   uint8_t outPath_[MAX_PATH_SIZE] = {};
   uint8_t outPathLen_ = 0;  // the encoded path_len byte: (hashSize - 1) << 6 | hopCount
   bool haveOutPath_ = false;
+  // **The way home** (task p1.34-98), beside the way out above: the hops a flooded reply came
+  // home by as its own packet carried them, or the ones a claim named, in the order travelled.
+  // `homeFrom_` is `WayHome::Reversed` while nothing has proved or named one, which is what every
+  // job starts at. Bounded by what this library carries anywhere: `kMaxClaimPathHops` hops and
+  // `mm::kWayBackPathBytes` bytes, so that a telling of it fits `WayBack::path`.
+  uint8_t homePath_[mm::kWayBackPathBytes] = {};
+  uint8_t homePathLen_ = 0;
+  WayHome homeFrom_ = WayHome::Reversed;
 
   MeshReply reply_;
   uint32_t waitingFor_ = 0;
