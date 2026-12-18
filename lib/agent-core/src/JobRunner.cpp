@@ -223,6 +223,13 @@ void JobRunner::tellTheWayBack(Context& ctx, const char* what) {
     return;
   }
   ctx.waysBackTold++;
+  // **Remembered, by key and by path** (task p1.33-97): a job that makes no login has no login to
+  // tell one before, so what owes one is this table - and a packet that left here is what writes
+  // a row. The repeater keeps the path in flash with the entry, so nothing of this has to be told
+  // twice while this exit node is up.
+  if (ctx.job != nullptr) {
+    waysBack_.note(ctx.job->repeaterKey, g_claimPath, ctx.claimPathLen, ctx.hasClaimPath);
+  }
   // One line, with the reason in it: the job's log is 1 024 bytes and a second sentence costs a
   // job its earliest evidence (JobLog, and task p1.10-47's own note about this).
   g_log.add("way back%s: %u hop(s), %lu ms to clear", why, static_cast<unsigned>(told.hops),
@@ -242,6 +249,12 @@ void JobRunner::noteReplyRoute(Context& ctx, const char* shape, char* how, size_
   const ReplyRoute route = mesh_->reply().route;
   std::snprintf(how, cap, "%s, reply %s", shape, replyRouteName(route));
   if (route != ReplyRoute::Flood) return;
+  // **And this repeater holds no way back of ours after all** (task p1.33-97): a repeater answers
+  // a direct request along the `out_path` it holds and floods when it holds none, so a flooded
+  // reply unsays what the table believed - the packet was lost, or the entry was not there when it
+  // arrived. The row goes, so the **next** job to this repeater owes one too, and not only the
+  // next send of this one.
+  if (ctx.job != nullptr) waysBack_.forget(ctx.job->repeaterKey);
   // Nothing to tell a way back along, and nothing to tell: a flooded send whose reply taught no
   // path leaves this job with no hops to name.
   if (!mesh_->hasPath()) return;
@@ -566,6 +579,53 @@ class JobRunner::LoginOnTheAir : public LoginExchange {
 Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
   if (job.credentialClass == CredentialClass::None) return Outcome::Ok;  // a trace asks nobody
 
+  // **A job on the access list logs in to nobody** (task p1.33-97; meshmaster.dk's task
+  // p4.64-296). A repeater answers a status, a telemetry or a neighbour request from **any** key
+  // its access list holds with no login at all, and runs a console line for a key at **admin**
+  // with none (`handleRequest` and `onPeerDataRecv`, examples/simple_repeater/MyMesh.cpp at
+  // a2921870): so for a pair whose granted level meets the job's need the login every probe used
+  // to pay was airtime for nothing. The server says the word, to an exit node whose heartbeat
+  // says `accessList` and to no other; this is where it is obeyed.
+  //
+  // No session is opened and **none is reused**: a session this job did not make would make the
+  // result's `login: none` a lie, and the cache is where the next job that does log in looks.
+  // `ctx.hasSession` stays false, which is what keeps the retry's re-login out of `exchange` and
+  // the restore out of `restoreAcl` - nothing was raised, so nothing is put back.
+  if (job.loginNone) {
+    // Set before the level is weighed, because it is true either way: **no login was made**. A
+    // claim refused here carries `login: none` into its result for exactly that reason - the
+    // server may not read the missing `loggedInAs` of such a result as a login that fell short,
+    // and the one word that says so is this one (meshmaster.dk's `AccessListJobs`).
+    ctx.noLogin = true;
+    if (!entryMeetsTheNeed(job)) {
+      // The server said a word this pair cannot keep: nothing goes on the air, and `ctx.stage`
+      // stays `None` so the result names no step it failed at.
+      g_log.add("the claim says this job logs in to nobody, but a '%s' needs level %u on the repeater's access list "
+                "and this claim carries %d: nothing is sent (task p1.33-97)",
+                job.type, static_cast<unsigned>(levelNeededOnTheEntry(job.type)),
+                job.hasAclLevel ? job.aclLevel : -1);
+      LOG_W("jobs: job %lld %s: the claim says login none at a level below what the type needs; nothing was sent",
+            job.id, job.type);
+      return Outcome::Unauthorized;
+    }
+    ctx.noLogin = true;
+    // The level the entry is granted at, which is what a console line is judged against here:
+    // `adminSession` asks for admin and the claim has just said the access list holds this key
+    // there. No session is stored for it - `hasSession` is what says a login was made.
+    ctx.sessionRole = static_cast<uint8_t>(job.aclLevel & kPermRoleMask);
+    // **The way back, when it is owed** (task p1.33-97): before the first send to this repeater
+    // along this path since this exit node started. A login is no longer there to hang it on, and
+    // a reply the repeater cannot address is flooded by every repeater that hears it.
+    if (!waysBack_.holds(job.repeaterKey, g_claimPath, ctx.claimPathLen, ctx.hasClaimPath)) {
+      ctx.wayBackOwed = true;
+      ctx.wayBackWhy = " (the first send to this repeater along this path)";
+    }
+    g_log.add("no login (%s %s, on the access list): the repeater answers this job's own packet, so it is the first "
+              "thing on the air (task p1.33-97)",
+              credentialClassName(job.credentialClass), permissionName(ctx.sessionRole));
+    return Outcome::Ok;
+  }
+
   // From here the job is at its login, whichever way it gets one: a failure before anything is
   // requested is a failure at the login, and the result says so (task p1.7-28). A session reused
   // counts - a login was answered, earlier, and that is what this job stands on.
@@ -601,6 +661,14 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
   // counts moves when it ends (agent/FloodScope.h).
   const FloodTransaction transaction(flood_);
   const LoginVerdict verdict = loginSequence(exchange, probes);
+  // **The blank login at admin, answered below admin** (task p1.33-97): the server left this
+  // claim no password because the access list grants this key admin, so the answer is the
+  // entry's own level - and a level below admin says the grant is gone or demoted. That is what
+  // `loggedInAs` carries, exactly as the `afterSilence` login's answer does; the data the result
+  // already carries says the same thing in its own words.
+  if (verdict.outcome == Outcome::Unauthorized && ctx.grantedBelowClass && blankLoginAtAdmin(job)) {
+    ctx.loggedInAs = permissionName(ctx.grantedRole);
+  }
   if (verdict.silentAfterReachable) {
     ctx.silentAfterReachable = true;
     LOG_W("jobs: job %lld: the repeater answered a blank login at %s and then said nothing to the new candidate; "
@@ -654,6 +722,57 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
             tier);
   LOG_I("jobs: job %lld: reachability probe (blank login): answered at %s; the repeater is on the air", job.id, tier);
   return true;
+}
+
+// --------------------------------------- the blank login after a silence (task p1.33-97)
+//
+// **A job that logs in to nobody learns nothing from a silence, so it makes one login.**
+//
+// A `none` job's first packet goes out on this exit node's entry in the repeater's access list.
+// When it is not answered after its tries, there are three things that silence can be and the
+// result has to say which: the entry is gone or demoted (`handleRequest` answers no key the list
+// does not hold, and `onPeerDataRecv` drops a console line from anybody below admin, each without
+// a word), the repeater is off the air, or the packet was lost. One blank login tells the first
+// from the second - this board's own key and no secret, answered at the level of the entry the
+// list holds (`handleLoginReq`'s first branch, which does not even look at a timestamp) - and the
+// third is what the packet going out once more is for.
+//
+// It is **one** login, once a job, whatever it came to: a second would buy the same reading at
+// another transaction's price. The way back goes with it, because a reply the repeater cannot
+// address is one of the things that silence can be.
+JobRunner::AfterSilence JobRunner::loginAfterSilence(const ClaimedJob& job, Context& ctx, const char* what) {
+  ctx.silenceLoginMade = true;
+  ctx.wayBackOwed = true;
+  ctx.wayBackWhy = " (the blank login after a silence)";
+  // One login is one flooded transaction's retry loop, as every other login of this file is
+  // (agent/FloodScope.h): a send outside one is in none of the three counts, and this one is a
+  // flood like any other where the job holds no path.
+  const FloodTransaction transaction(flood_);
+  uint8_t role = 0;
+  if (!readOwnEntryLevel(job, ctx, "the login after a silence (blank login)", role)) {
+    g_log.add("%s went unanswered and so did a blank login after it: the repeater is off the air, or too far to "
+              "answer this exit node at all (task p1.33-97)",
+              what);
+    LOG_W("jobs: job %lld: no login was made and the blank login after the silence was not answered either", job.id);
+    return AfterSilence::Unreachable;
+  }
+  const uint8_t needed = levelNeededOnTheEntry(job.type);
+  if (role < needed) {
+    // The answer the login gave *is* the level of the entry, which is the one reading that says
+    // which level it is at: the grant this job was claimed on is gone or demoted, and the server
+    // reads this exactly as it reads an `acl` login answered below its level.
+    ctx.loggedInAs = permissionName(role);
+    g_log.add("%s went unanswered and the blank login after it was answered at %s, below the level a '%s' needs on "
+              "the access list: the entry this job was claimed on is gone or demoted (task p1.33-97)",
+              what, permissionName(role), job.type);
+    LOG_W("jobs: job %lld: the blank login after the silence was answered at %s, below what this type needs", job.id,
+          permissionName(role));
+    return AfterSilence::Unauthorized;
+  }
+  g_log.add("the blank login was answered at %s, which meets what a '%s' needs: the entry is there and at its level, "
+            "so the packet was lost rather than refused (task p1.33-97)",
+            permissionName(role), job.type);
+  return AfterSilence::Again;
 }
 
 // ------------------------------------------------------------------ one exchange
@@ -720,8 +839,22 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
 
 Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what, uint8_t reqType,
                            const uint8_t* data, uint8_t len) {
-  return exchange(job, ctx, what, true, false,
-                  [&](uint32_t& tag) { return mesh_->sendRequest(reqType, data, len, tag); });
+  const auto send = [&](uint32_t& tag) { return mesh_->sendRequest(reqType, data, len, tag); };
+  Outcome got = exchange(job, ctx, what, true, false, send);
+  // **A request of a job that logged in to nobody, unanswered** (task p1.33-97): one blank login
+  // says whether the entry is still there, and a request only asks - so where the login meets the
+  // need, the request goes out once more and the result says `afterSilence`.
+  if (got != Outcome::Unreachable || !silenceEarnsALogin(ctx)) return got;
+  switch (loginAfterSilence(job, ctx, what)) {
+    case AfterSilence::Again: {
+      char again[96];
+      std::snprintf(again, sizeof again, "%s (again, after the blank login)", what);
+      return exchange(job, ctx, again, true, false, send);
+    }
+    case AfterSilence::Unauthorized: return Outcome::Unauthorized;
+    case AfterSilence::Unreachable: break;
+  }
+  return Outcome::Unreachable;
 }
 
 // ------------------------------------------------------------------ a console reply belongs to its line
@@ -914,6 +1047,38 @@ Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what
     return sent;
   };
   Outcome got = exchange(job, ctx, what, retry, true, send, escape);
+  // **A line of a job that logged in to nobody, unanswered** (task p1.33-97): one blank login says
+  // whether this exit node's entry is still at admin, which is what `onPeerDataRecv` runs a
+  // console line for. A line that only **asks** then goes out once more; a line that **changes**
+  // something is not sent twice, which is `retry` - already *this line may be sent again* - and
+  // the three lines whose silence **is** their answer earn no login at all
+  // (`cliSilenceIsTheAnswer`: `reboot`, `region load`, and the line this board cannot ask twice,
+  // whose own blank login is a better reading than this one).
+  //
+  // It comes **before** task 96's closing line, which has a condition of its own: an entry that is
+  // gone is why a line is dropped without a word, and a region load is why a line is answered with
+  // nothing after it ran as a region name - so the cheaper question about the entry is asked
+  // first, and the closing line only where the entry is there.
+  if (!escape && got == Outcome::Unreachable && silenceEarnsALogin(ctx) &&
+      !cliSilenceIsTheAnswer(command, publicKey_)) {
+    switch (loginAfterSilence(job, ctx, what)) {
+      case AfterSilence::Again:
+        if (retry) {
+          char again[kMaxCliCommandLen + 64];
+          std::snprintf(again, sizeof again, "%s (again, after the blank login)", what);
+          got = exchange(job, ctx, again, retry, true, send, escape);
+        } else {
+          g_log.add("'%s' is not sent a second time: one send per command, and the blank login says nothing about "
+                    "whether this one ran (task p1.33-97)",
+                    command);
+        }
+        break;
+      case AfterSilence::Unauthorized:
+        if (sensitive) wipeBytes(g_line, sizeof g_line);
+        return Outcome::Unauthorized;
+      case AfterSilence::Unreachable: break;
+    }
+  }
   // **A line nobody answered may have been read as a region name** (task p1.33-96): in a job this
   // repeater has answered, the line that ends a region load goes out once to find out - and a load
   // that really was open earns this line one more send, because a line read as a region did not
@@ -934,6 +1099,11 @@ Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what
 Outcome JobRunner::adminSession(const ClaimedJob& job, Context& ctx) {
   const Outcome session = ensureSession(job, ctx);
   if (session != Outcome::Ok) return session;
+  // A job that logs in to nobody has no session to read a level off (task p1.33-97): what stands
+  // in for one is the level the claim says the access list grants this key, and `ensureSession`
+  // has already refused the job where that level is below what a console line needs. So the
+  // comparison below is the same comparison, made once and earlier.
+  if (ctx.noLogin) return Outcome::Ok;
   if (ctx.sessionRole != kPermAdmin) {
     g_log.add("logged in as %s: this firmware answers CLI commands to admin only, so nothing is sent",
               permissionName(ctx.sessionRole));
@@ -991,6 +1161,11 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
     g_log.add("%s: not sent, the lease ran out", what);
     return false;
   }
+  // A way back owed from an earlier reply of this job, or from a job that made no login at all
+  // and has just been met with silence (task p1.33-97): the reply to this login is one more thing
+  // the repeater has to be able to address. Nothing is owed on the two callers this had before
+  // that task, where the job's own login told one already.
+  tellTheWayBackIfOwed(ctx, what);
   uint32_t tag = 0;
   const FloodMode mode = scopeTheNextSend();
   const SendResult sent = mesh_->sendLogin("", tag);
@@ -1127,8 +1302,16 @@ int JobRunner::restoreAcl(const ClaimedJob& job, Context& ctx, Outcome outcome) 
   // A local job that somehow does carry a level is restored exactly as an over-the-air one is:
   // the level the server granted is the level the server expects to find. A level of 0 is the one
   // exception, and it is the next clause but one.
+  //
+  // **And nothing is put back where nothing was raised** (task p1.33-97): a job that logged in to
+  // nobody raised nothing at all - no password login rewrote our entry to admin, because no login
+  // was made - so a `setperm` after it would be a line changing the very thing the claim says the
+  // access list already holds. `ctx.hasSession` is false for such a job, which answers the same
+  // way; `ctx.noLogin` is here so that the rule is stated and not inferred from a flag that means
+  // something else. The one login a day of a pair at admin is the blank login, and it is covered
+  // by the level clause: a claim of `acl` 3 restores nothing because nothing is below admin.
   if (!job.hasAclLevel || job.aclLevel >= kPermAdmin || job.aclLevel < kPermGuest || !ctx.hasSession ||
-      ctx.sessionRole != kPermAdmin) {
+      ctx.noLogin || ctx.sessionRole != kPermAdmin) {
     return -1;
   }
   // **A removal is the admin password's own doing, so only an admin-class job sends one** (task
@@ -2771,7 +2954,12 @@ void JobRunner::runClaimed(int i) {
   // Whatever the outcome, as the .NET runner reports `RanBelowClassAs`: what the login was is a
   // fact about the login, and a request that failed afterwards does not unsay it. Absent on every
   // other job, which is every job that ran at the class it asked for.
-  report.loggedInAs = ctx.ranBelowClass ? permissionName(ctx.ranBelowClassRole) : nullptr;
+  // **And the tier a blank login of a job on the access list was answered at** (task p1.33-97):
+  // the blank login at admin of a pair granted at admin, and the blank login after a silence,
+  // each where the answer was **below** what the job needed. A `none` job that made no login
+  // carries none at all, which is what the server reads as *no login was made* rather than as a
+  // login that fell short.
+  report.loggedInAs = ctx.ranBelowClass ? permissionName(ctx.ranBelowClassRole) : ctx.loggedInAs;
   // **The clock the last answered login of this job showed, and ours at that moment**
   // (meshmaster.dk's task p4.37-210). Whatever the outcome, as `loggedInAs` is: a login that was
   // answered said what time the repeater thought it was, and a request lost after it does not
@@ -2784,6 +2972,12 @@ void JobRunner::runClaimed(int i) {
   // p1.33-96): the server reads it as the mark on this repeater - set, cleared, or left where it
   // is - and as whether its regions have to be read again.
   report.regionLoad = ctx.regionLoad;
+  // **What this job did about logging in**, last of all (task p1.33-97): `none` for a job that
+  // made no login at all, `afterSilence` for one whose first packet went unanswered and which made
+  // the one blank login to learn why. Absent for every job that logged in as before, which is
+  // every job the server did not mark - so an exit node of this build against a server without
+  // meshmaster.dk's task 296 writes no such member, because no claim ever says the word.
+  report.login = !ctx.noLogin ? nullptr : ctx.silenceLoginMade ? kJobLoginAfterSilence : kJobLoginNone;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
         failedAt == nullptr ? "" : ", failed at the ", failedAt == nullptr ? "" : failedAt);
@@ -2905,6 +3099,31 @@ void JobRunner::reportSessions(TextOut& out) const {
                static_cast<unsigned long>((now - s->loggedInAtMs) / 1000));
   }
   if (!any) out.println("live      none");
+  // **The way back, beside the sessions** (task p1.33-97): which repeaters this exit node has told
+  // the way home to since it started, and along which hops. A session is ten minutes and a way
+  // back is the repeater's flash, so the two tables say different things about the same pair -
+  // and a job that logs in to nobody is paced by this one. Nothing in a row is a secret: a public
+  // key and the hops a packet goes by.
+  out.printf("way back  %u repeater(s) of %u slots told since this board started; a job with no login tells one only "
+             "where this table does not hold its path\r\n",
+             static_cast<unsigned>(waysBack_.count()), static_cast<unsigned>(WayBackStore::kMaxRemembered));
+  bool told = false;
+  for (size_t i = 0; i < WayBackStore::kMaxRemembered; i++) {
+    const WayBackTold* row = waysBack_.slot(i);
+    if (row == nullptr) continue;
+    if (!told) out.println("told      repeater key (first 12), hops, path width");
+    told = true;
+    const unsigned hops = static_cast<unsigned>(row->pathLen & 63);
+    const unsigned width = static_cast<unsigned>((row->pathLen >> 6) + 1);
+    if (!row->hasPath) {
+      out.printf("  %.12s...  no path: its sends flood, and a flood is preceded by nothing\r\n", row->key);
+    } else if (hops == 0) {
+      out.printf("  %.12s...  direct (the empty path)\r\n", row->key);
+    } else {
+      out.printf("  %.12s...  %u hop(s), %u byte(s) a hop\r\n", row->key, hops, width);
+    }
+  }
+  if (!told) out.println("told      none");
 }
 
 void JobRunner::describe(char* out, size_t cap) const {

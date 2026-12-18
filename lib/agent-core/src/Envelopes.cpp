@@ -275,6 +275,14 @@ size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap) {
     }
     w.endObject();
   }
+  // **A job on the access list**, last of all (task p1.33-97): `true` or nothing at all, never
+  // `false` - one shape on the wire, and a heartbeat that says nothing is every heartbeat before
+  // this member existed. The server writes `login: none` in a claim to an exit node that says it
+  // and to no other.
+  if (hb.accessList) {
+    w.key("accessList");
+    w.boolean(true);
+  }
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }

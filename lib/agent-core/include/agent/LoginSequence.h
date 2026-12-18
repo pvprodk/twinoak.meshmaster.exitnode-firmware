@@ -92,6 +92,20 @@ namespace mm {
 constexpr size_t kLoginNoteCap = 160;
 const char* loginMaterialFor(const ClaimedJob& job, bool answeredLocally, char* note, size_t noteCap);
 
+// **Whether this claim's login is the blank one at admin** (task p1.33-97; meshmaster.dk's task
+// p4.64-296): class `admin`, **no** admin password, and an `acl` level of admin. The server
+// leaves such a claim no password on purpose - the repeater's access list already holds this key
+// at admin, `handleLoginReq`'s first branch answers a blank password out of that list alone and
+// at the entry's own level, and nothing is raised by it - so the material is `""` where it was
+// `nullptr` before this task, and a job that would have been refused without sending anything now
+// makes the one login a day the server keeps for the repeater's clock and the entry's level.
+//
+// Answered at admin the job runs and no restore follows (`restoreAcl`'s level gate); answered
+// below admin it is `unauthorized` with the tier on `loggedInAs`, which is the evidence that the
+// grant is gone or demoted. Here rather than in `loginMaterialFor` alone so that the runner can
+// ask the same question about the reply it got.
+bool blankLoginAtAdmin(const ClaimedJob& job);
+
 // What one login came to - the runner's own reading of a reply. `Refused` is a login the repeater
 // **answered below the class it was for** (task p3.5-41) and, since task p1.10-47, nothing else:
 // a response that is not a login reply is dropped and the wait goes on, so it never arrives here.

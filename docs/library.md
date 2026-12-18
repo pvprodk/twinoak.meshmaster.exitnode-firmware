@@ -291,7 +291,7 @@ them there is one peer and at most one awaited reply.
 | `hasPath()` | no | Whether a path is held. The library reads it to choose a reply timeout and to write the result's `pathUsed`, and the `discover` job reads it after a login to learn whether the reply taught one |
 | `pathHopCount()` | no | The hops in that path, 0 for a direct neighbour. **This is the reply timeout's multiplier** (§3.3) |
 | `describePath(char hops[][8], int max)` | no | The path now held, as hex hops of `hashSize` bytes each, in the order they go into a packet — which for a server-supplied path is the order the claim carried — into the caller's array; return how many were written. It becomes the result's `pathUsed` |
-| `tellTheWayBack()` | no — returns when the packet is away | **Tell this job's repeater the way back to this exit node** (unreleased, task p1.21-71; `CHANGELOG.md` gives it its version at the next release), so that this job's replies come home along the hops its requests go out by. A repeater answers a direct request along the `out_path` it has stored for that client and **floods** the reply when it has none, and it stores one only from a PATH packet the client sends it — so until a mesh sends one, every reply to an exit node is a flood. Return a `WayBack`: `How::Told` with the hops it named and `clearMs`, **your own** figure for how long the packet needs to clear those hops before the next send may go; `How::Failed` when you tell one and could not; `How::NotTold` when you tell none. What to send is [§3.9](#39-the-way-back-and-how-a-reply-came-home). The library calls it before **every** login that goes out direct, each try, and once more before the next send when a reply came home flooded all the same — never before a send that floods. It is one packet **inside the login's own slot** of the airtime budget and counts **no transaction**, and it is **not a command**: nothing retries it and nothing awaits an answer. **It has a default that tells nothing and says so**, so a mesh that overrides nothing is exactly the mesh it was and the library says one sentence about it in the job's log |
+| `tellTheWayBack()` | no — returns when the packet is away | **Tell this job's repeater the way back to this exit node** (unreleased, task p1.21-71; `CHANGELOG.md` gives it its version at the next release), so that this job's replies come home along the hops its requests go out by. A repeater answers a direct request along the `out_path` it has stored for that client and **floods** the reply when it has none, and it stores one only from a PATH packet the client sends it — so until a mesh sends one, every reply to an exit node is a flood. Return a `WayBack`: `How::Told` with the hops it named and `clearMs`, **your own** figure for how long the packet needs to clear those hops before the next send may go; `How::Failed` when you tell one and could not; `How::NotTold` when you tell none. What to send is [§3.9](#39-the-way-back-and-how-a-reply-came-home). The library calls it before **every** login that goes out direct, each try, and once more before the next send when a reply came home flooded all the same — never before a send that floods. Since unreleased (task p1.33-97) there is one more place: before the **first** send of a job the server marked `login: none`, which makes no login at all to carry one, and then only where a table of the last eight repeaters told does not already hold this repeater at this path ([§3.11](#311-a-job-the-server-marks-login-none)). It is one packet **inside the login's own slot** of the airtime budget and counts **no transaction**, and it is **not a command**: nothing retries it and nothing awaits an answer. **It has a default that tells nothing and says so**, so a mesh that overrides nothing is exactly the mesh it was and the library says one sentence about it in the job's log |
 | `sendLogin(password, tag&)` | no — returns when the packet is away | A login as *this unit* (EXIT-NODES §7). `password` empty or `nullptr` is the **ACL login**: our own key and no secret at all. With a password it is the guest or admin login, and **at most 15 bytes of it go** (`kMaxPasswordLen`), because that is what the firmware at the other end keeps; wipe the plaintext as soon as the packet is encrypted. Set `tag = 0`: a login reply carries the peer's timestamp and not ours, so the await that follows is "the next reply from this peer" |
 | `sendRequest(reqType, data, len, tag&)` | no | One request datagram on the session the login opened — the four `kReqTypeGet*` constants of `agent/IMesh.h`, and `kReqTypeGetAccessList` beside its parser in `agent/ReplyCodec.h`. `tag` out is the timestamp you drew, which the reply will carry back |
 | `sendCli(text, sensitive, timestamp&)` | no | One CLI line as a text datagram of CLI type, on the admin session. **You draw the sender timestamp**, put it in the packet and hand it back in `timestamp` — the repeater judges replays by it and will answer an *equal* one with nothing at all, so the series must be strictly increasing per peer. A retry calls again and gets a fresh one. `sensitive` is a line made from a password: its frame, and the reply awaited for it, must be printed with their bodies redacted if you print frames at all |
@@ -346,6 +346,7 @@ wake's `Budget` is how you refuse such a job rather than be surprised by it (§6
 | `awaitReply` false after a request on a reused session | one retry with a **fresh login**, then `unreachable`. `failedAt` is `"request"` when the fresh login was answered and the second try was not, and `"login"` when the fresh login was not answered either — the step the job *ended* at (§6.2) |
 | `awaitText` false after a CLI line | **nothing is sent again.** One send per command is the rail: a `set` sent twice is a change made twice. The line is recorded as unanswered and the sequence stops. **One line is checked rather than retried** (unreleased, task p1.10-48): `setperm <own key> <level>`, whose silence is read back with a blank login because the line has moved this key off admin and a retry of it could not be answered (§3.7) |
 | a login the repeater answered **below** the job's class | the refusal it is: `unauthorized` at the login, the tier and the need in the result's data, nothing sent after it, and the session cached at the class it can carry. **Except for a `status` or a `neighbours` at class `acl` answered at guest**, which the firmware serves whole and which therefore *runs*, `ok`, with the tier on the envelope's `loggedInAs` (§6.3) |
+| a job the server marked `login: none` whose claim holds this key **below** what its type needs on the access list | the refusal it is, and **nothing is sent at all**: `unauthorized` at no transaction, with the need and the level the claim carried in the job's log. A job that makes no login has no reply to be refused by, so this end does the refusing (§3.11) |
 | a reply the codec cannot read | a **request's** reply that will not parse is `failed`; a response that reaches a *login's* wait and is not a login reply is dropped and the wait goes on (the row above, §3.6). Either way the bytes never reach a log line |
 
 ### 3.5 What a login carries, and why a local one carries nothing
@@ -361,9 +362,10 @@ order, and the job's log gets one line about it that **never carries the value**
 | class `acl` or `none` | `""` | the **ACL login**: this unit's own key and no secret at all, which the repeater answers at the level its access list holds that key at |
 | class `guest`, no guest password in the claim | `""` | the **blank login** of the guest door (since `0.4.0`): `handleLoginReq` compares it with a `guest_password` the repeater's owner never set, answers *at guest* and the job runs; a repeater that *has* one answers it with silence, which is `unreachable` — by design on both sides (EXIT-NODES §4.1 step 2) |
 | class `guest` or `admin`, with the password | the password, **cut to 15 bytes** (`kMaxPasswordLen`) | that is what the firmware at the other end keeps. The log line says a password was cut and not what it was |
+| class `admin`, no admin password, and the claim holds this key at **admin** on the repeater's access list | `""`, the **blank login at admin** (unreleased, task p1.33-97) | `handleLoginReq` answers a blank password from a key the list holds at the level it holds it at, and asks for no password on the way: where the entry is at admin, the ACL login *is* the admin login, so an admin job on such an entry has a door after all (§3.11) |
 | class `admin`, no admin password | **nothing at all**: the job is `unauthorized` at no transaction, with nothing sent | there is no admin login without one |
 
-The last two rows are why the local one is first. Every CLI job — `cli`,
+The two rows that want a password are why the local one is first. Every CLI job — `cli`,
 `reboot`, `config.apply`, `clock.sync`, `advert.request`, `acl.set`,
 `password.set` — is `admin`-class, so a library that asked the class before the
 door refused all of them for a repeater its own unit *is*: on 7 November 2026
@@ -608,6 +610,8 @@ of the box. Answer 0 and nothing is waited.
 | before **every** login that goes out direct, each try | the login's own reply then takes the way back, and a path that changed is told before anything has to come back along the old one |
 | once more before the job's next send, when a reply came home **flooded** | the repeater did not hold this exit node's key when the packet arrived — a guest's very first login is what writes that entry, and a PATH packet from a key the access list does not hold is dropped before it is decrypted — or the packet was lost, or a flooded reply has just taught a path there were no hops for before. **Once a job**, whatever happens after it: a way back told twice is the same way back |
 | before the first send of a job that **reuses a session** whose claim named another path | a session remembers the path it was opened along, because that is what the repeater was told the way back from |
+| before the **first** send of a job the server marked `login: none` | such a job makes **no login**, so there is no login to carry one. A table of the last eight repeaters told, by key and by path, stands in for the login that used to pace this — a repeater it does not hold at this path is told once, and a reply that comes home flooded takes its row off again (§3.11) |
+| before the **blank login after a silence** a `login: none` job makes | that login goes out direct like any other login, and the row above is what the table is read for, not this (§3.11) |
 | never | before a send that **floods** (there are no hops to name), and never for a job your mesh answers without the air (`answersLocally()`) |
 
 **What gets less forgiving.** A reply has one way home now. A pair that is good
@@ -680,6 +684,117 @@ library's. A job that puts no console line on the air — a status read, a
 telemetry read, a trace — ignores the claim's member entirely, because
 `region load` is `handleCommand`'s mode and a binary request never passes through
 it.
+
+### 3.11 A job the server marks `login: none`
+
+A repeater answers a request from **any key its access list holds**, with no
+login at all, and runs a console line from a key that list holds at **admin** the
+same way. `onPeerDataRecv` finds the sender's entry, judges a request on that
+entry's own permissions (`examples/simple_repeater/MyMesh.cpp` at `a2921870`,
+~L798–828) and a console line on `client->isAdmin()` (~L829–844); neither path
+asks when that key last logged in. A login is how a key **gets into** the list.
+It is not how it is read back out of it.
+
+So meshmaster.dk marks a claim whose repeater already holds this board's key, at
+a level the job's type is covered by, with **`login: "none"`** (its task
+p4.64-296). Such a job sends its request, or its console line, and **nothing
+before it** — where the whole of a status read used to be a login and a request,
+it is now a request.
+
+**The heartbeat says it first.** `Heartbeat::accessList` is written as
+`accessList: true`, **left out** when false and never written as `false`, and it
+is the heartbeat's **last** member, after `console`. The runner in this library
+can run such a job, so `AgentLoop` sets it for every firmware that uses the
+runner; an exit node that does not say it keeps getting claims of today's shape
+and runs them exactly as it did.
+
+**What the claim carries.** `ClaimedJob::loginNone`, read from the claim's
+`login`, which is its **last** member. `"none"` is the only word this end acts
+on: `"afterSilence"`, any other word, and a claim with no member at all are all
+read as *log in as you always did*. A word a consumer does not know must never
+turn a login off.
+
+**What is weighed before anything is sent.** The level a type needs **on the
+entry** is `mm::levelNeededOnTheEntry` (`agent/JobEnvelopes.h`), which is the
+server's own table, and the claim's `acl` is weighed against it as a number:
+
+| the job's type | what its entry must hold |
+|---|---|
+| `status`, `telemetry`, `neighbours` | **read-only** (1) — `handleRequest` serves a request to any entry |
+| `config.read`, `config.apply`, `cli`, `advert.request`, `reboot` | **admin** (3) — a console line needs `isAdmin()` |
+| `acl.set`, `password.set`, `clock.sync`, `discover`, `route.flood`, `trace`, and every type this end does not know | **nothing is enough** — a `none` claim for one of these is refused |
+
+A claim short of its need is `unauthorized` at **no transaction**, with the need
+and the level in the job's log. A level of **0** — *this key should hold nothing
+here* (§3.5) — meets nothing, and a level **above** admin is not folded back into
+a role: the number is weighed as it came.
+
+**Every send carries a later timestamp than the one before it.** A repeater
+judges a request on `timestamp > last_req_timestamp` and a console line on
+`sender_timestamp >= last_timestamp` (~L804, ~L842), and with no login between
+two sends there is nothing else that moves those marks. The library draws every
+sender timestamp from `getCurrentTimeUnique()`, which never returns a value it
+has returned before, and draws **one per transaction** — a way back draws none —
+so the second send of a pair is always above the first. Across a restart of the
+**repeater** the marks are gone and the entry is not: `ClientACL::save` writes
+the key, the permissions, the out-path and the shared secret and **no timestamp**
+(`src/helpers/ClientACL.cpp` ~L55–78). Across a restart of **this** board the
+margin to clear is how far `getCurrentTimeUnique()` can run ahead of the wall
+clock, and with a minimum gap of a second or more between transactions that is
+**nothing at all**.
+
+**A blank login at admin is a door after all** (§3.5). Because `handleLoginReq`
+answers a blank password at the level the list holds that key at, an
+`admin`-class job with **no admin password** whose claim holds this key at admin
+logs in blank where it used to refuse itself at no transaction. That is one rule
+and not two: it is what a `none` job falls back on after a silence, and it is
+what any claim of that shape gets.
+
+**What paces a `none` job is the way back, not the login.** A login carried the
+way home (§3.9); a job that makes none has nothing to carry one. So the runner
+keeps a table of the last **eight** repeaters it has told, by key and by path,
+and a `none` job's first send is preceded by a way back only where that table
+does not already hold its repeater **at this path**. A ninth repeater replaces
+the oldest row. A reply that came home **flooded** takes that repeater's row off,
+so the next send to it owes one again — which is §3.9's second row exactly,
+read off a table instead of a job. The table is this board's RAM and the
+`out_path` is the repeater's flash, so a restart here costs one packet to each
+repeater again and nothing is wrong; `sessions` prints the table
+([`console.md`](console.md)).
+
+**After a silence: one blank login, and one more send.** A `none` request nobody
+answered is checked the way §3.7's one line is checked — a **blank login**, which
+reads this key's own level off the entry (`readOwnEntryLevel`) — and then:
+
+- answered at or above what the type needs: the request or the line is sent
+  **once** more, and the result says `login: "afterSilence"`;
+- answered **below** it: `unauthorized`, with the tier on `loggedInAs` (§6.3).
+  The entry is gone or demoted, which is what the silence meant;
+- not answered either: `unreachable`, exactly as a silence has always ended a
+  job.
+
+The check goes **before** §3.10's region-load line, because a console in that
+mode is a repeater that would answer this login, and the two questions are asked
+cheapest first. A console line that **changes** something is never sent a second
+time (§3.4's rail): there the login is the answer, and the line is not repeated.
+The three lines whose silence *is* their answer (§3.10) are not checked at all.
+
+**What the result says.** `JobReport::login` is the result's **last** member:
+`"none"` for a job that sent nothing before its request, `"afterSilence"` for one
+that made the login above, and **absent** for every job that logged in — which is
+every result an exit node built before this writes. `loggedInAs` is written only
+where a login *was* answered.
+
+**What such a job gives up.** It never sees a login reply, so it never learns the
+repeater's firmware level, and its console lines therefore carry **no reflected
+prefix** (§3.8): on a repeater old enough to need one, a reply cannot be told
+from another line of that console's traffic. It never reads the repeater's clock
+either, so it reports neither `repeaterClockS` nor `agentClockS` (§6.4). And it
+raises no grant, so there is nothing for the ACL restore to put back and none is
+sent (§3.5). The server marks a job `none` knowing all three.
+
+**For your `IMesh`: nothing new.** `tellTheWayBack` is the call §3.9 already
+asked for; a `none` job uses that, `sendRequest` and `sendCli`, and nothing else.
 
 ## 4. `IUplink` — meshmaster.dk
 
@@ -1374,7 +1489,9 @@ password, not a missing entry.
 is gone or demoted, and the server moves the association **exactly** as it moves
 it for the `unauthorized` carrying the same tier — the data is stored as any
 `ok`'s is, and the job's page says what the login was. So the field is written
-for a job that ran *below* its class and for nothing else: `nullptr` — absent on
+for a job that ran *below* its class, for a job whose **blank login at admin**
+was answered below admin (§3.11, unreleased), and for nothing else: `nullptr` —
+absent on
 the wire — means the login did what the job asked for, which is every other
 result and every result from an exit node built before this.
 
@@ -1874,7 +1991,7 @@ your half of each needs one of yours.
 |---|---|---|
 | **Nothing the mesh says is logged as text** | The library has no way to see a frame it did not ask for: the only way in is `reply()` after an `await*`, and nothing it logs carries a reply body — `Credential.ThePasswordIsNeverInTheJobsPrintableFields` and `RunnerTest.APasswordSetSendsTheLineOnceAndRecordsNoValueAnywhere`, which greps every captured log line and the whole result body for the value. A repeater's CLI reply *to our own command* is a job's result and is carried on purpose; the mesh's own chat is not | **The dropping is the mesh implementation's.** On this board `AgentMesh::onRecvPacket` counts a chat frame and releases it before anything is decrypted, and the only trace of it that travels is the `overheard` counter (`LoopTest.TheHeartbeatsBodyIsTheContractsShapeAndThisBoardsIdentity`). Yours must do the same and must not print one either |
 | **A password is in RAM for the job and gone** | The claim is parsed in place and the credential lands in the job's own fixed buffer and nowhere else; it is wiped when the claim ends, whatever happened. `Credential.ThePasswordIsHeldInAFixedBufferAndWipedToZeros`, `Credential.TheRunnerWipesTheCredentialAfterEveryJob`, `Credential.NoModuleThePasswordPassesThroughNamesTheStoreOrAFileSystem` (a grep of every module it passes through for an NVS or file-system API), and `RunnerTest.TheCredentialBytesAreZeroAfterTheJob`, which reads the bytes back through the pointer the fake server was handed | Your `sendLogin` must wipe the plaintext as soon as the packet is encrypted and **keep no copy** — not in a link buffer, not in a retry cache, not in a log. At most 15 bytes of it are ever sent; a stored password longer than that is a lock-out, which the library says in a log line and reports `unreachable` |
-| **One send per command** | A write is sent once, whatever comes back: an apply's commands in order with strictly increasing sender timestamps, stopped at the first refusal or silence, and a CLI line never retried. **Where the rail ends** (unreleased, task p1.21-71): it is a rail about **commands** — a line or a request that *changes* a repeater, where a second send is a second change. A **way back** ([§3.9](#39-the-way-back-and-how-a-reply-came-home)) is not one: it changes nothing but where that repeater addresses its replies, and told twice it is the same way back. So the library tells one before every direct login and once more when a reply came home flooded, and that is not the rail broken but the rail's edge. What still holds of it there: nothing **awaits** a way back, nothing **retries** it on a silence, and it is at most two a job. `RunnerTest.ACliLineIsSentOnceAndNeverRetried`, `RunnerTest.AConfigApplySendsEachCommandOnceAndReadsBackWhatItTouched`, and `RunnerTest.OneSendPerCommandTheMinimumGapAndThePerMinuteCapAreHeldByTheClock`, which reads every send out of the fake with the clock's time against it | **The library's pacing assumes your mesh sends exactly what it was asked, once.** A transport that retries a datagram by itself turns one `set` into two changes. If your link has a retry, it must be a retry of the *link* frame and not of the mesh packet |
+| **One send per command** | A write is sent once, whatever comes back: an apply's commands in order with strictly increasing sender timestamps, stopped at the first refusal or silence, and a CLI line never retried. **Where the rail ends** (unreleased, task p1.21-71): it is a rail about **commands** — a line or a request that *changes* a repeater, where a second send is a second change. A **way back** ([§3.9](#39-the-way-back-and-how-a-reply-came-home)) is not one: it changes nothing but where that repeater addresses its replies, and told twice it is the same way back. So the library tells one before every direct login and once more when a reply came home flooded, and that is not the rail broken but the rail's edge. A job the server marks `login: none` (§3.11, unreleased) tells one before its **first** send for the same reason — it makes no login, so no login can carry one — and under the same limit: still at most two a job, nothing awaited and nothing retried. What still holds of it there: nothing **awaits** a way back, nothing **retries** it on a silence, and it is at most two a job. `RunnerTest.ACliLineIsSentOnceAndNeverRetried`, `RunnerTest.AConfigApplySendsEachCommandOnceAndReadsBackWhatItTouched`, and `RunnerTest.OneSendPerCommandTheMinimumGapAndThePerMinuteCapAreHeldByTheClock`, which reads every send out of the fake with the clock's time against it | **The library's pacing assumes your mesh sends exactly what it was asked, once.** A transport that retries a datagram by itself turns one `set` into two changes. If your link has a retry, it must be a retry of the *link* frame and not of the mesh packet |
 | **TLS is verified** | **The library cannot check this and does not try.** It has no socket. `test_tls_policy` greps this whole tree — `src/`, `test/`, `tools/`, `docs/`, `lib/`, the workflows, `platformio.ini` and `README.md` — for every way of skipping certificate verification, and the pinned root is held to ISRG Root X1 (`TlsPolicy.NothingInTheTreeSkipsCertificateVerification`, `TlsPolicy.ThePinnedRootIsIsrgRootX1`) | Your `IUplink` verifies the chain, against a root you ship. Write the same grep over your own tree; it is twenty lines and it is the only thing standing between a field unit and a man in the middle |
 | **Path hashes are two bytes or more, never one** | The library never chooses a width for a flood — it passes through the width the claim carried — and it refuses a three-byte path for a trace before a packet is built (`Trace.ThePathHashSizesATracePacketCanCarryAreThePowersOfTwo`, `RunnerTest.ATraceAlongThreeByteHashesIsUnsupportedAtNoTransaction`). The one width it does choose is **a trace to a direct neighbour**, where no hop was learned, and that one is **the board's own**: it asks `floodPathHashSize()` and uses the answer, which defaults to two bytes (`RunnerTest.ATraceToADirectNeighbourGoesAtTheBoardsWidth`, `Seams.TheMeshTellsTheLibraryTheWidthItFloodsAt`) | Every flood **your** mesh originates uses two-byte path hashes or wider (`AgentMesh::kFloodPathHashSize` is this board's), and `floodPathHashSize()` answers that same number. One-byte hashes let two repeaters that share a first byte both repeat a direct packet; the first bench showed a five-hop path of them, and job 20005 a trace hop that three repeaters could have sent (D-33) |
 | **The contract is the .NET agent's** | Every envelope is held byte for byte against `MeshMaster.Contracts`' own fixtures — `test_contract_fixtures`, `test_envelopes`, `test_job_results`, `test_config_read`, `test_claim`. There is one dialect and a second one is a bug however well it works | Post the bytes the library wrote, unchanged (§4) |
@@ -1973,7 +2090,7 @@ goes. The copied tree is the contract; this one is a promissory note, and a
 difference between them is a wire the two ends do not agree on, found before a
 release rather than after.
 
-**Fifteen wait there today.** Six are the console's (§6.7), written from task
+**Nineteen wait there today.** Six are the console's (§6.7), written from task
 p1.31-88's own line while meshmaster.dk's pile 4.63 had not run:
 `HeartbeatConsole.json` and `AgentHeartbeatConsole.json` for the heartbeat's
 member, `ConsoleAsk.json`, `ConsoleReply.json` and `HeartbeatReplyConsole.json`
@@ -1992,6 +2109,17 @@ member itself. **Those five are the one set that waits having already been
 compared** — meshmaster.dk's task p4.64-294 was on its `master` when 96 ran, so
 they were copied from it byte for byte rather than written from a line, and all
 that is owed is the sync.
+
+**The last four are the access list's** (§3.11), from task p1.33-97:
+`AgentHeartbeatAccessList.json` for the heartbeat's member,
+`ClaimedJobLoginNone.json` for the claim's, and
+`JobResultReportLoginNone.json` and `JobResultReportLoginAfterSilence.json` for
+the two words the result's member can carry. These four were copied byte for
+byte as well, but from meshmaster.dk's **task branch** for its task p4.64-296
+and not from its `master`, which that side had not reached when 97 ran — so the
+comparison this directory exists for has been made against the bytes a branch
+holds, and a branch is not a contract. They are the four to compare again at the
+sync, and the sync is still owed.
 
 **Ten have waited before now**, and all ten came across the same bytes as
 the lines that had waited: the neighbours result and the update's five in the sync

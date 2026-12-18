@@ -265,6 +265,14 @@ struct Heartbeat {
   // array and every string in it must outlive the call that posts the heartbeat; nothing here is
   // copied.
   const HeartbeatConsole* console = nullptr;
+
+  // **This exit node can run a job on the repeater's access list** (task p1.33-97;
+  // meshmaster.dk's task p4.64-296): written as `true` and **left out** when false, never as
+  // `false`, and **last of all** as `AgentHeartbeat` has it - after the console. It says what
+  // this build can do, and the server writes `login: none` in a claim to an exit node that says
+  // it and to no other, so an exit node built before this member reads every claim exactly as it
+  // did (EXIT-NODES §6, §7).
+  bool accessList = false;
 };
 
 struct ObservationFields {

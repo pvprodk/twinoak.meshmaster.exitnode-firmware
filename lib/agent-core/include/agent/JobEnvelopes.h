@@ -111,6 +111,18 @@ struct ClaimedJob {
   // line it is ignored, which here is nothing to do: such a job reaches `cliLine` never.
   bool closeRegionLoad = false;
 
+  // **This job logs in to nobody** (task p1.33-97; meshmaster.dk's task p4.64-296): the claim's
+  // `login`, whose one value is `none` - *send the request or the line and nothing before it*.
+  // A value this firmware does not know is read as **absent**, which is what every claim said
+  // before the member existed and what every claim says to an exit node whose heartbeat does not
+  // carry `accessList`.
+  //
+  // The repeater answers a request from any key its access list holds with no login at all and
+  // runs a console line for a key at admin with none (`handleRequest` and `onPeerDataRecv`,
+  // examples/simple_repeater/MyMesh.cpp at a2921870), so the word costs nothing to obey - but
+  // only where the level beside it meets what the type needs, which is `entryMeetsTheNeed` below.
+  bool loginNone = false;
+
   // `credential.candidate` (task p4-55): `new` or `old` when the material is one of the two
   // candidates of an unverified credential. The job then logs in afresh whatever the cache
   // holds, because the server reads its outcome as the verdict on exactly this material. A
@@ -228,6 +240,36 @@ bool servedWholeAtGuest(const char* type);
 //
 // Every other class and every other type is judged as before, with `writeLoginBelowClassResult`.
 bool guestIsEnough(const char* type, CredentialClass credentialClass, uint8_t grantedRole);
+
+// ------------------------------------------------- a job on the access list (task p1.33-97)
+
+// **The level a job of this type needs on the repeater's own access list** (MeshCore: read-only
+// 1, read-write 2, admin 3), or **0** for a type that is never sent without a login. The same
+// table as `AccessListJobs.LevelNeeded` on the server (meshmaster.dk's task p4.64-296), read off
+// `MyMesh` at the pin rather than off a list of names:
+//
+//   `status`, `telemetry`, `neighbours`     **any entry**: `handleRequest` answers these three to
+//                                           any key the access list holds and checks no level for
+//                                           them, so read-only - the lowest an entry can be
+//                                           granted at - is the whole bar
+//   `config.read`, `config.apply`, `cli`,   **admin**: every one of them is a console line, and
+//   `advert.request`, `reboot`              `onPeerDataRecv` drops a text message from anybody
+//                                           below admin without a word
+//   everything else                         **0**: a `clock.sync` reads the repeater's clock
+//                                           *from* its login reply, a `discover` and a
+//                                           `route.flood` **are** a login, an `acl.set` and a
+//                                           `password.set` change what the login is made with, a
+//                                           `trace` never had one - and a type this firmware does
+//                                           not know is 0 too
+uint8_t levelNeededOnTheEntry(const char* type);
+
+// **Whether this claim may be run with no login at all**: it says `login: none` and the level it
+// carries - the claim's `credential.acl`, which is the level the repeater's access list grants
+// this exit node's own key - meets what the type needs. False for a claim that said nothing, for
+// a type that is never sent without a login, for a claim that carries no level, and for a level
+// below the need; the last of those ends the job `unauthorized` with nothing sent, because the
+// server said a word this pair cannot keep.
+bool entryMeetsTheNeed(const ClaimedJob& job);
 
 // Whether the lease this job was claimed under has run out (task 06). A claim's jobs are run one
 // at a time and a job is minutes of airtime, so a server that went away under a claim - or a
@@ -378,7 +420,19 @@ struct JobReport {
   // try, and absent from every other result and from every result of an exit node built before
   // this. agent/ConfigApply.h is the contract and the reading of the firmware.
   RegionLoadReport regionLoad;
+
+  // **What this job did about logging in, when the claim told it to do nothing** (task p1.33-97;
+  // meshmaster.dk's task p4.64-296), last of all as `JobResultReport`'s own parameter order has
+  // it - after `regionLoad`. One of the two static strings below, or nullptr to leave the field
+  // out, which is every job that logged in as before and every result of an exit node built
+  // before this.
+  const char* login = nullptr;
 };
+
+// The two words `JobReport::login` may carry, and the one a claim's `login` may (the server's
+// `JobLogins`). Static strings, so a report can carry one without a buffer of its own.
+extern const char kJobLoginNone[];          // no login was made at all: the first packet went out
+extern const char kJobLoginAfterSilence[];  // that packet went unanswered, so one blank login followed
 
 // The two words `JobReport::failedAt` may carry (the server's `JobFailedAt`). Static strings, so
 // a report can carry one without a buffer of its own.

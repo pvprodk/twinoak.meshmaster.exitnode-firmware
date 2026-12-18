@@ -297,6 +297,11 @@ class RunnerTest : public ::testing::Test {
   // record of any type carries a member of that name, so the top-level one is the only one there
   // is to find.
   std::string regionLoadOf(const std::string& body) const { return memberOf(body, "regionLoad"); }
+  // **What the job did about logging in** (task p1.33-97), as the envelope's own member: `none`,
+  // `afterSilence`, or "" when the result carries no such member - which is every job that logged
+  // in as before. No result record of any type carries a member of that name, so the top-level one
+  // is the only one there is to find.
+  std::string loginOf(const std::string& body) const { return memberOf(body, "login"); }
   std::string repeaterClockOf(const std::string& body) const { return memberOf(body, "repeaterClockS"); }
   std::string agentClockOf(const std::string& body) const { return memberOf(body, "agentClockS"); }
 
@@ -4162,6 +4167,325 @@ TEST_F(RunnerTest, AJobThatSendsNoConsoleLineIgnoresTheClaimsMember) {
   EXPECT_EQ(mesh.cliLines(), 0) << "a status read is a request, and handleRequest knows no such mode";
   EXPECT_EQ(regionLoadOf(body), "") << "no line was sent, so the result says nothing of one: " << body;
   EXPECT_TRUE(mesh.inRegionLoad()) << "and nothing of this job closed the load";
+}
+
+// ---------------------------------------------------------------------------------------------
+// A job on the access list (task p1.33-97; meshmaster.dk's task p4.64-296)
+//
+// A repeater answers a status, a telemetry or a neighbour request from **any** key its access list
+// holds with no login at all, and runs a console line for a key at **admin** with none. What logged
+// in before every job was this exit node. A claim that says `login: none` sends its request or its
+// line and nothing before it; the eleven tests below are the contract's own table, and the last of
+// them is the rail that a claim of today's shape sends exactly what it sent before this task.
+
+// (1) The whole of it in one line: a `status` marked `none` at level 1, against a repeater this
+// exit node has already told the way back to, is **one packet**.
+TEST_F(RunnerTest, AStatusMarkedNoneAtLevelOneSendsOnePacketTheRequest) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  // An ordinary read first, which is what told the way back: login, request, and the PATH packet
+  // before the login. The table remembers it for as long as this board is up.
+  run(fake::Job(12450, "status")
+          .atClass("acl")
+          .leasedUntil(kLease)
+          .withAclLevel(mm::kPermReadOnly)
+          .withPayload("{\"version\":false}"));
+  ASSERT_EQ(runner.waysBack().count(), 1u) << "the first read told the way back";
+  const size_t before = mesh.frames().size();
+
+  const std::string body = run(fake::Job(12451, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"version\":false}")
+                                   .loggingInToNobody());
+
+  const std::vector<std::string> frames = mesh.frames();
+  ASSERT_EQ(frames.size(), before + 1) << "one packet and no more";
+  EXPECT_EQ(frames[before], "request") << "and that packet is the request itself";
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(transactionsOf(body), 1) << "where a read of this pair cost two before this task";
+  EXPECT_EQ(loginOf(body), "none") << body;
+  EXPECT_EQ(loggedInAsOf(body), "") << "no login was made, so no login fell short: " << body;
+  EXPECT_EQ(repeaterClockOf(body), "") << "and no login reply carried the repeater's clock";
+  EXPECT_NE(logOf(body).find("no login (acl read-only, on the access list)"), std::string::npos) << body;
+}
+
+// (2) The way back, told when it is owed and not otherwise: the first such job after this board
+// started sends the PATH packet and the request, and the second sends the request alone.
+TEST_F(RunnerTest, TheFirstNoneJobAfterAStartTellsTheWayBackAndTheSecondSendsTheRequestAlone) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  EXPECT_EQ(runner.waysBack().count(), 0u) << "nothing has been told yet";
+
+  const std::string first = run(fake::Job(12452, "status")
+                                    .atClass("acl")
+                                    .leasedUntil(kLease)
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .withPayload("{\"version\":false}")
+                                    .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(first), "ok") << first;
+  EXPECT_EQ(mesh.frames(), (std::vector<std::string>{"wayback", "request"}));
+  EXPECT_EQ(runner.waysBack().count(), 1u);
+  EXPECT_NE(logOf(first).find("way back (the first send to this repeater along this path)"), std::string::npos)
+      << first;
+
+  const std::string second = run(fake::Job(12453, "status")
+                                     .atClass("acl")
+                                     .leasedUntil(kLease)
+                                     .withAclLevel(mm::kPermReadOnly)
+                                     .withPayload("{\"version\":false}")
+                                     .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(second), "ok") << second;
+  EXPECT_EQ(mesh.frames(), (std::vector<std::string>{"wayback", "request", "request"}))
+      << "the second job tells none: the repeater keeps the path in flash with the entry";
+  EXPECT_EQ(mesh.waysBackCount(), 1);
+  // And the console says so, beside the sessions.
+  const std::string report = sessionsReport();
+  EXPECT_NE(report.find("way back  1 repeater(s) of 8 slots"), std::string::npos) << report;
+  EXPECT_NE(report.find("2 hop(s)"), std::string::npos) << report;
+}
+
+// (3) A console line on the entry: `onPeerDataRecv` runs one for a key at admin, login or not. The
+// claim carries no password at all, so none can be read - and nothing was raised, so no `setperm`
+// follows.
+TEST_F(RunnerTest, ACliMarkedNoneAtLevelThreeSendsItsLineAndNoLoginAndNoRestore) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12454, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 0) << "no login of any kind";
+  EXPECT_EQ(mesh.loginsWithMaterial(), 0) << "and so no password was read";
+  EXPECT_EQ(mesh.lines(), (std::vector<std::string>{"ver"})) << "the job's own line, and nothing else";
+  EXPECT_EQ(mesh.timesSent("setperm " + self() + " 3"), 0) << "nothing was raised, so nothing is put back";
+  EXPECT_EQ(transactionsOf(body), 1) << "the line alone, where it was the login and the line";
+  EXPECT_EQ(loginOf(body), "none") << body;
+  EXPECT_NE(dataOf(body).find("v1.17.1"), std::string::npos) << "the line really ran: " << dataOf(body);
+  // A consequence worth naming: the firmware level comes off a login reply, so a job that makes no
+  // login does not know it and its lines carry no reflected prefix (task p1.10-49).
+  EXPECT_EQ(mesh.prefixOf("ver"), "") << "no login, no firmware level, no prefix";
+}
+
+// (4) The word alone is not enough: a console line needs admin, and a pair at read-write cannot
+// carry one. Nothing goes on the air at all.
+TEST_F(RunnerTest, ACliMarkedNoneAtLevelTwoSendsNothingAndEndsUnauthorized) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12455, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadWrite)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "unauthorized") << body;
+  EXPECT_EQ(mesh.sendCount(), 0) << "not one packet";
+  EXPECT_EQ(mesh.frames().size(), 0u) << "and not a way back either";
+  EXPECT_EQ(transactionsOf(body), 0);
+  EXPECT_EQ(failedAtOf(body), "") << "nothing was asked of the repeater, so no step is named: " << body;
+  EXPECT_EQ(loginOf(body), "none") << "no login was made, which is what keeps this off the pair's record: " << body;
+  EXPECT_EQ(loggedInAsOf(body), "") << body;
+  EXPECT_NE(logOf(body).find("needs level 3 on the repeater's access list and this claim carries 2"),
+            std::string::npos)
+      << body;
+}
+
+// (5) The day's login: no `login` member, class `admin`, `acl` 3 and **no password**. The material
+// is the blank login, which a repeater answers at the level of the entry it holds - and at admin
+// the job runs with no restore after it, because nothing was raised.
+TEST_F(RunnerTest, ClassAdminAtAclThreeWithNoPasswordMakesABlankLoginAndThenTheLine) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12456, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1) << "one login, which is the day's";
+  EXPECT_EQ(mesh.loginsWithMaterial(), 0) << "and it carried no password at all";
+  EXPECT_EQ(mesh.lines(), (std::vector<std::string>{"ver"}));
+  EXPECT_EQ(mesh.timesSent("setperm " + self() + " 3"), 0) << "a claim at admin restores nothing";
+  EXPECT_EQ(transactionsOf(body), 2) << "the blank login and the line";
+  EXPECT_EQ(loginOf(body), "") << "it logged in, so the result says nothing about a login: " << body;
+  EXPECT_NE(repeaterClockOf(body), "") << "and that login is what the repeater's clock is read from: " << body;
+}
+
+// (5b) The same claim against a repeater whose access list no longer holds this key at admin: the
+// blank login is answered at the entry's own level, and a level below admin is `unauthorized` with
+// the tier - the evidence that the grant is gone or demoted.
+TEST_F(RunnerTest, TheDaysLoginAnsweredBelowAdminIsUnauthorizedWithTheTier) {
+  mesh.grant(self(), mm::kPermReadOnly);  // demoted since the grant was proved
+  const std::string body = run(fake::Job(12457, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "unauthorized") << body;
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(mesh.cliLines(), 0) << "nothing is sent to a console that will not run it";
+  EXPECT_EQ(loggedInAsOf(body), "read-only") << body;
+  EXPECT_EQ(loginOf(body), "") << "a login was made: " << body;
+  EXPECT_EQ(failedAtOf(body), "login") << body;
+}
+
+// (6) The check after a silence: the request went unanswered twice, one blank login says the entry
+// is there and at its level, and the request - which only asks - goes out once more.
+TEST_F(RunnerTest, ANoneRequestNobodyAnsweredIsCheckedWithABlankLoginAndSentAgain) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  // The two request tries and nothing more: a way back is no send of its own, so the third send
+  // this mesh counts is the blank login, which is answered.
+  mesh.beSilent(2);
+  const std::string body = run(fake::Job(12458, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"version\":false}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.requests(), 3) << "two tries, and once more after the login";
+  EXPECT_EQ(mesh.logins(), 1) << "one blank login, and only one";
+  EXPECT_EQ(mesh.loginsWithMaterial(), 0);
+  EXPECT_EQ(loginOf(body), "afterSilence") << body;
+  EXPECT_EQ(transactionsOf(body), 4) << "two tries, the login, and the request once more";
+  EXPECT_NE(logOf(body).find("the blank login was answered at read-only"), std::string::npos) << body;
+}
+
+// (7) The same, answered at guest: the entry the job was claimed on is gone or demoted, which is
+// `unauthorized` with the tier - and the request is not sent a third time.
+TEST_F(RunnerTest, TheBlankLoginAfterASilenceAnsweredAtGuestIsUnauthorizedWithTheTier) {
+  mesh.grant(self(), mm::kPermGuest);
+  mesh.beSilent(2);
+  const std::string body = run(fake::Job(12459, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"version\":false}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "unauthorized") << body;
+  EXPECT_EQ(mesh.requests(), 2) << "the two tries, and no third";
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(loggedInAsOf(body), "guest") << body;
+  EXPECT_EQ(loginOf(body), "afterSilence") << body;
+  EXPECT_EQ(failedAtOf(body), "request") << "the request is where the job stopped: " << body;
+}
+
+// (8) The same, answered by nobody: nothing is known beyond the silence, and the job is
+// `unreachable` as it was before the login.
+TEST_F(RunnerTest, TheBlankLoginAfterASilenceNobodyAnsweredIsUnreachable) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.beSilentAlways();
+  const std::string body = run(fake::Job(12460, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"version\":false}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "unreachable") << body;
+  EXPECT_EQ(mesh.requests(), 2) << "the two tries";
+  EXPECT_EQ(mesh.logins(), 1) << "and the one blank login that taught nothing";
+  EXPECT_EQ(loggedInAsOf(body), "") << "no login was answered, so there is no tier to report: " << body;
+  EXPECT_EQ(loginOf(body), "afterSilence") << "the check was made, which is what the word says: " << body;
+  EXPECT_NE(logOf(body).find("the repeater is off the air"), std::string::npos) << body;
+}
+
+// (9) A line that **changes** something is not sent twice, whatever the login says: *one send per
+// command* is the rail, and a blank login says nothing about whether the line ran. Task 96's own
+// check follows on its own condition, and finds no load open.
+TEST_F(RunnerTest, ANoneLineThatChangesSomethingIsNotSentASecondTime) {
+  mesh.grant(self(), mm::kPermAdmin);
+  mesh.silenceLine("set tx 20");  // it ran, and nothing came home
+  const std::string body = run(fake::Job(12461, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"set tx 20\"}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "unreachable") << body;
+  EXPECT_EQ(mesh.timesSent("set tx 20"), 1) << "once, and once only";
+  EXPECT_EQ(mesh.logins(), 1) << "the one blank login after the silence";
+  EXPECT_EQ(loginOf(body), "afterSilence") << body;
+  EXPECT_NE(logOf(body).find("is not sent a second time"), std::string::npos) << body;
+  // Task 96's check comes after this one, on its own condition: the blank login was answered, so
+  // the closing line is worth sending - and it says no load was open here.
+  EXPECT_EQ(mesh.timesSent(" "), 1) << "the line that ends a region load, once";
+  EXPECT_EQ(regionLoadOf(body), "{\"state\":\"none\",\"tries\":1}") << body;
+}
+
+// (10) A reply that came home flooded unsays what the way-back table believed: the repeater holds
+// no path of ours, so the **next** job to it tells one again rather than sending its request bare.
+TEST_F(RunnerTest, AReplyThatCameFloodedMakesTheNextJobTellTheWayBackFirst) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.loseTheNextWaysBack(1);  // the PATH packet left this board and never arrived
+  const std::string first = run(fake::Job(12462, "status")
+                                    .atClass("acl")
+                                    .leasedUntil(kLease)
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .withPayload("{\"version\":false}")
+                                    .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(first), "ok") << first;
+  EXPECT_EQ(mesh.frames(), (std::vector<std::string>{"wayback", "request"}));
+  EXPECT_NE(logOf(first).find("reply flooded"), std::string::npos) << first;
+  EXPECT_EQ(runner.waysBack().count(), 0u) << "a flooded reply is the evidence that the row was wrong";
+
+  const std::string second = run(fake::Job(12463, "status")
+                                     .atClass("acl")
+                                     .leasedUntil(kLease)
+                                     .withAclLevel(mm::kPermReadOnly)
+                                     .withPayload("{\"version\":false}")
+                                     .loggingInToNobody());
+  EXPECT_EQ(outcomeOf(second), "ok") << second;
+  EXPECT_EQ(mesh.frames(), (std::vector<std::string>{"wayback", "request", "wayback", "request"}))
+      << "the way back goes again before the next request";
+  EXPECT_EQ(runner.waysBack().count(), 1u) << "and this one landed";
+}
+
+// (11) The rail. A claim of **today's** shape - no `login` member - sends exactly what it sent
+// before this task, packet for packet: the way back, the login with its material, the request. An
+// exit node of this build against a server that never says the word behaves as it always did.
+TEST_F(RunnerTest, AClaimOfTodaysShapeSendsWhatItSentBeforeThisTask) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string read = run(fake::Job(12464, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withPayload("{\"version\":false}"));
+  EXPECT_EQ(outcomeOf(read), "ok") << read;
+  EXPECT_EQ(mesh.frames(), (std::vector<std::string>{"wayback", "login", "request"}))
+      << "the way back before the login, each try, as task p1.21-71 built it";
+  EXPECT_EQ(mesh.loginsWithMaterial(), 0) << "an acl login carries no password, as it always did";
+  EXPECT_EQ(transactionsOf(read), 2) << "the login and the request";
+  EXPECT_EQ(loginOf(read), "") << "and the result says nothing about a login: " << read;
+
+  // And a write of today's shape: the admin password, the line, and the restore to the grant.
+  const std::string write = run(fake::Job(12465, "cli")
+                                    .atClass("admin")
+                                    .leasedUntil(kLease)
+                                    .withAdminPassword("adm1n-pass")
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .withPayload("{\"command\":\"ver\"}"));
+  EXPECT_EQ(outcomeOf(write), "ok") << write;
+  EXPECT_EQ(mesh.loginsWithMaterial(), 1) << "the admin password went, as it always did";
+  EXPECT_EQ(mesh.timesSent("setperm " + self() + " 1"), 1) << "and the session's last command put the grant back";
+  EXPECT_EQ(loginOf(write), "") << write;
+  // A word the claim may carry that this firmware does not know is read as absent, so such a claim
+  // is this same claim.
+  const std::string unknown = run(fake::Job(12466, "status")
+                                      .atClass("acl")
+                                      .leasedUntil(kLease)
+                                      .withAclLevel(mm::kPermReadOnly)
+                                      .withPayload("{\"version\":false}")
+                                      .withLoginWord("someLaterWord"));
+  EXPECT_EQ(outcomeOf(unknown), "ok") << unknown;
+  EXPECT_EQ(loginOf(unknown), "") << "an unknown word is as if the member were absent: " << unknown;
 }
 
 }  // namespace

@@ -322,6 +322,12 @@ void AgentLoop::buildHeartbeat(Heartbeat& hb) {
       hb.console = &console_;
     }
   }
+  // **A job on the access list**, last of all (task p1.33-97; meshmaster.dk's task p4.64-296):
+  // this library's job runner can send a job's first packet with no login before it, so every
+  // build of it says so. It is not a provider's answer and not a setting - it is what this code
+  // does - and the server writes `login: none` in a claim to an exit node that says it and to no
+  // other, so saying it is what turns the whole arrangement on for this board.
+  hb.accessList = true;
 }
 
 // The board's own link, proven: the link up *and* a time that came off the network. An RTC that

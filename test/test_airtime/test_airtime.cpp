@@ -344,6 +344,107 @@ TEST(Sessions, FourRepeatersFitAndTheFifthTakesAnExpiredSlot) {
   EXPECT_EQ(sessions.live(later), 1u) << "the four before it had expired";
 }
 
+// ------------------------------------------- the way back, remembered (task p1.33-97)
+//
+// A job that logs in to nobody has no login to hang the way back on, so what owes one is this
+// table: by key and by the path it was told along, the oldest row replaced.
+
+TEST(WaysBack, ARepeaterToldIsHeldByItsKeyAndItsPath) {
+  mm::WayBackStore told;
+  const uint8_t path[] = {0xa1, 0x7f};
+  const uint8_t two = (0 << 6) | 2;  // one byte a hop, two hops
+
+  EXPECT_FALSE(told.holds("a1b2", path, two, true));
+  told.note("a1b2", path, two, true);
+  EXPECT_TRUE(told.holds("a1b2", path, two, true));
+  EXPECT_EQ(told.count(), 1u);
+
+  // Another repeater is another row, and a key nobody told is held by nothing.
+  EXPECT_FALSE(told.holds("c3d4", path, two, true));
+  // The **same** hops at another width are other hops: what a packet is addressed to is the bytes.
+  const uint8_t wider = (1 << 6) | 2;  // two bytes a hop
+  EXPECT_FALSE(told.holds("a1b2", path, wider, true));
+  // And a claim with no path at all is not the empty path of a direct pair.
+  EXPECT_FALSE(told.holds("a1b2", nullptr, 0, false));
+
+  // A repeater whose path has changed replaces its **own** row: its `out_path` is one field, and
+  // the newest telling is what it holds.
+  const uint8_t other[] = {0xbb, 0xcc, 0xdd};
+  told.note("a1b2", other, (0 << 6) | 3, true);
+  EXPECT_EQ(told.count(), 1u) << "one row a repeater";
+  EXPECT_FALSE(told.holds("a1b2", path, two, true));
+  EXPECT_TRUE(told.holds("a1b2", other, (0 << 6) | 3, true));
+}
+
+TEST(WaysBack, ADirectPairIsTheEmptyPathAndAFloodIsNoPathAtAll) {
+  mm::WayBackStore told;
+  told.note("direct", nullptr, 0, true);  // a direct neighbour: the empty path
+  EXPECT_TRUE(told.holds("direct", nullptr, 0, true));
+  EXPECT_FALSE(told.holds("direct", nullptr, 0, false));
+
+  told.note("flooded", nullptr, 0, false);  // no path: the sends flood and nothing precedes them
+  EXPECT_TRUE(told.holds("flooded", nullptr, 0, false));
+  EXPECT_FALSE(told.holds("flooded", nullptr, 0, true));
+  EXPECT_EQ(told.count(), 2u);
+}
+
+TEST(WaysBack, AFloodedReplyForgetsTheRowAndTheNextSendOwesOne) {
+  mm::WayBackStore told;
+  const uint8_t path[] = {0xa1};
+  told.note("a1b2", path, 1, true);
+  ASSERT_TRUE(told.holds("a1b2", path, 1, true));
+  told.forget("a1b2");
+  EXPECT_FALSE(told.holds("a1b2", path, 1, true));
+  EXPECT_EQ(told.count(), 0u);
+  told.forget("nobody told this one");  // safe
+}
+
+TEST(WaysBack, EightRepeatersFitAndTheNinthReplacesTheOldest) {
+  mm::WayBackStore told;
+  const uint8_t path[] = {0xa1};
+  char key[16];
+  for (size_t i = 0; i < mm::WayBackStore::kMaxRemembered; i++) {
+    std::snprintf(key, sizeof key, "key-%u", static_cast<unsigned>(i));
+    told.note(key, path, 1, true);
+  }
+  EXPECT_EQ(told.count(), mm::WayBackStore::kMaxRemembered);
+  EXPECT_TRUE(told.holds("key-0", path, 1, true));
+
+  told.note("key-8", path, 1, true);
+  EXPECT_EQ(told.count(), mm::WayBackStore::kMaxRemembered) << "fixed: a row went to make room";
+  EXPECT_FALSE(told.holds("key-0", path, 1, true)) << "the oldest is the one that goes";
+  EXPECT_TRUE(told.holds("key-8", path, 1, true));
+  EXPECT_TRUE(told.holds("key-7", path, 1, true));
+}
+
+// The slots are readable for the console's `sessions`, and nothing in one is a secret: a public
+// key and the hops a packet goes by.
+TEST(WaysBack, TheSlotsAreReadableForTheConsoleAndHoldNoSecret) {
+  mm::WayBackStore told;
+  const uint8_t path[] = {0xa1, 0x7f};
+  told.note("a1b2", path, (0 << 6) | 2, true);
+  const mm::WayBackTold* row = told.slot(0);
+  ASSERT_NE(row, nullptr);
+  EXPECT_STREQ(row->key, "a1b2");
+  EXPECT_TRUE(row->hasPath);
+  EXPECT_EQ(row->pathLen & 63, 2);
+  EXPECT_EQ(told.slot(mm::WayBackStore::kMaxRemembered), nullptr);
+  told.clear();
+  EXPECT_EQ(told.count(), 0u);
+  EXPECT_EQ(told.slot(0), nullptr);
+}
+
+// **What the table costs in static RAM** (task p1.33-97, deliverable 6): eight rows of a key, a
+// flag, the encoded `path_len` byte and the widest path a claim can carry, which is
+// `kMaxClaimPathHops` hops of three bytes. Every member is a byte or an array of bytes, so there
+// is no padding and the figure is the sum. Pinned here because the report quotes it and the RAM
+// rail holds it.
+TEST(WaysBack, TheTableIsTheSizeTheReportSays) {
+  EXPECT_EQ(mm::kWayBackPathCap, 24u);
+  EXPECT_EQ(sizeof(mm::WayBackTold), 91u) << "65 of key, one flag, one length byte, 24 of path";
+  EXPECT_EQ(sizeof(mm::WayBackStore), 737u) << "eight rows, eight used flags and the round-robin index";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

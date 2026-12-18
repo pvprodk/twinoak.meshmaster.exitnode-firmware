@@ -123,6 +123,19 @@ class Job {
     closeRegionLoad_ = true;
     return *this;
   }
+  // **The server saying this job logs in to nobody** (task p1.33-97): `login: none`, whose one
+  // value is the only one the claim carries - so this is a switch and not a setter, as the region
+  // load's is.
+  Job& loggingInToNobody() {
+    loginNone_ = true;
+    return *this;
+  }
+  // A word the claim may carry that this firmware does not know, for the rule that anything but
+  // `none` is read as absent.
+  Job& withLoginWord(std::string word) {
+    loginWord_ = std::move(word);
+    return *this;
+  }
 
   std::string json() const {
     std::string out = "{";
@@ -179,6 +192,12 @@ class Job {
     }
     // Last, as `ClaimedJobCloseRegionLoad.json` has it.
     if (closeRegionLoad_) out += ",\"closeRegionLoad\":true";
+    // And `login` after it, as `ClaimedJobLoginNone.json` has it (task p1.33-97).
+    if (loginNone_) {
+      out += ",\"login\":\"none\"";
+    } else if (!loginWord_.empty()) {
+      out += ",\"login\":\"" + loginWord_ + "\"";
+    }
     out += "}";
     return out;
   }
@@ -210,6 +229,8 @@ class Job {
   std::vector<long long> group_;
   std::string idempotency_ = "schedule:17:job:2026-09-18T10:00Z";
   bool closeRegionLoad_ = false;
+  bool loginNone_ = false;
+  std::string loginWord_;
 };
 
 }  // namespace fake

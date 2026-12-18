@@ -23,7 +23,7 @@ test, so it is the session the console accepts, line for line.
 | `mesh` | the adverts heard: how many, how many are waiting to be posted and how many the ring dropped, and the last five with their names, roles, hops, SNR and RSSI |
 | `server` | the exit node's loop: the last heartbeat and the next, the last observation batch, the batch that went out and is still waiting for an answer (`batchid`, when there is one), the job counters, and the four error counters the heartbeat itself carries |
 | `jobs` | the airtime budget in force and what it has spent, how many claims were made, the fourteen job types this firmware advertises, and the last ten jobs with their outcome, their transaction count and when they ended. A job whose result the server **refused** carries the status it was refused with — *(refused by the server: http 400)* — and a `refused` line counts them; *(not posted)* means the result is still waiting in the buffer |
-| `sessions` | the repeater logins the board holds: per repeater the first twelve characters of its key, the class the session serves, the level the repeater granted and its age. A session is a key, a class, a role byte and a time; no secret is in one, and none is printed |
+| `sessions` | the repeater logins the board holds: per repeater the first twelve characters of its key, the class the session serves, the level the repeater granted and its age. A session is a key, a class, a role byte and a time; no secret is in one, and none is printed. A **second** table follows it under `way back` (unreleased, task p1.33-97): which repeaters this board has told the way home to since it started, which is what paces a job the server marks `login: none` |
 | `errors` | every counter the heartbeat carries, under the name the exit node's page shows it by, with what it means and the figures beside it that never leave the board |
 | `reboots` | why this board is running: this boot's reset reason, how many restarts there have been since the last power cut, and the last five with their reason, the time and the uptime they happened at. The log is in RTC memory, so it survives a watchdog reset and a `reboot`, and a power cut clears it |
 | `dump` | the whole of the log ring, oldest first, whole lines only - 4 kB on a board without PSRAM and 64 kB on one with it ([*Followed from MeshMaster*](#followed-from-meshmaster)) — a board's answer to the Pi agent's journal. The same bytes the port printed and no others |
@@ -1097,6 +1097,37 @@ anything the mesh *says* - an advert's name is read on demand with `mesh` and
 never logged, the mesh's own chat is counted by type and dropped unread, and
 `log.frames on` prints the bytes of a job's own frames and of nothing else.
 
+### The `way back` table of `sessions`
+
+`sessions` prints **two** tables since unreleased (task p1.33-97). The first is
+the repeater logins this board holds. The second is the ways home it has told:
+
+    sessions  0 live of 4 slots, lifetime 600 s; a repeater's session is a key, a
+              class, a level and an age - no secret is in one
+    live      none
+    way back  2 repeater(s) of 8 slots told since this board started; a job with
+              no login tells one only where this table does not hold its path
+    told      repeater key (first 12), hops, path width
+      a1b2c3d4e5f6...  2 hop(s), 1 byte(s) a hop
+      9f8e7d6c5b4a...  direct (the empty path)
+
+A job meshmaster.dk marks `login: none` makes no login at all
+([`library.md`](library.md) §3.11), so a login is no longer what tells that
+repeater where to send its replies — this table is. A row says which repeater was
+told and along how many hops: `direct (the empty path)` is a pinned path with no
+hops in it, and `no path: its sends flood, and a flood is preceded by nothing` is
+a repeater whose jobs go out flooded, where there is nothing to name. Eight rows
+are kept, a ninth repeater replaces the oldest, and a reply that comes home
+**flooded** takes that repeater's row off — so the next send to it tells the way
+back again.
+
+The two tables answer different questions about the same pair. A session is ten
+minutes of this board's RAM. A way back is a line in the **repeater's** flash,
+which outlives the session and outlives a reboot here — which is why the lower
+table is empty after a restart and the first job to each repeater afterwards
+spends one packet saying it again. Nothing in either row is a secret: twelve
+characters of a public key, and how many hops a packet takes.
+
 ## The OLED
 
 **A board without one.** The ThinkNode M7 has no display and no button this
@@ -1457,3 +1488,48 @@ own walk, step by step, with the lines to copy back.
     the posts must stop inside one heartbeat, and `status`'s `uplink` line must
     go back to its idle rate. Reopen it - the first lines are the oldest the
     ring still holds, not the ones the last session ended on.
+28. A job that logs in to nobody (task p1.33-97; meshmaster.dk's p4.64-296, which
+    this end does not wait for but the walk does). Until that side is deployed
+    every claim is of today's shape and this board logs in exactly as it always
+    did — so the first thing the walk checks is that nothing moved: a `status`
+    read of an ordinary pair must still be a login and a request, two
+    transactions, `jobs` counting them as it did, and the result with no `login`
+    on it.
+
+    **An hour of reads against an entry at read-only.** Put this board's key on a
+    test repeater at level 1 — `setperm <this board's key> 1` on the repeater's
+    own console, `get acl` to read it back — and let meshmaster.dk schedule a
+    `status` of it every few minutes for an hour. Count the **air**, not the
+    jobs. Each read must be one request and one reply with **no login between
+    them**; the first job of the hour must be preceded by one way back and no
+    later one by any; `jobs` must show one transaction a read where it used to
+    show two; every result on the page must carry `login: "none"` and no
+    `loggedInAs`, `repeaterClockS` or `aclRestored`; and the repeater's own
+    `get stats` must show `sentDirect` rising by one a read. `sessions` must say
+    `live none` the whole hour with that repeater's key under `told` — a row that
+    appears, goes and comes back means replies are arriving **flooded**, which is
+    what this table exists to make visible. A `telemetry` of the same pair is the
+    one to read twice: it is served to any entry, so it must come back with the
+    base channels and no sensors, as a guest login's always has.
+
+    **A console line at admin.** Move the same key to level 3 (`setperm <this
+    board's key> 3`) and press *Read the configuration*, which is `cli` lines at
+    admin. The lines must go out with no login before them, each answered, with
+    strictly rising sender timestamps on the repeater's own console log, and the
+    result must carry `login: "none"`. Two things want a deliberate look here,
+    because they are what a `none` job gives up. The reply carries **no reflected
+    prefix** (walk item 25), so a repeater old enough to send one must be read
+    with that in mind. And no grant was raised, so nothing is restored: `get acl`
+    after the job must show this key **still at 03** and the result must carry no
+    `aclRestored`.
+
+    **The silence, and the demotion.** Pull the test repeater's power mid-job: the
+    log must show `the login after a silence (blank login)` and then
+    `unreachable`, and **no** second send of a line that changes something. Then
+    the one that proves the check is worth its packet — with a `cli` job claimed
+    at level 3, demote the key on the repeater's console to 1 while the job is
+    running: the request goes unanswered, the blank login after it is answered at
+    read-only, and the job must end `unauthorized` with `read-only` on
+    `loggedInAs` rather than `unreachable`. That is the difference between *the
+    repeater is off the air* and *this key is not what the claim said it was*, and
+    it is the whole reason the login after a silence is sent.

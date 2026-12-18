@@ -440,9 +440,15 @@ class JobRunner {
   // `jobs` on the console: the last ten with their outcome and their transactions.
   void report(TextOut& out) const;
 
-  // `sessions` on the console: per repeater, the class, the level and the age. No secret is in
-  // a session - a key, a class, a role byte and a time.
+  // `sessions` on the console: per repeater, the class, the level and the age, and beside them
+  // the way-back table - which repeaters this exit node has told the way home to, and along which
+  // hops (task p1.33-97). No secret is in either: a key, a class, a role byte, a time, and the
+  // hops a packet goes by.
   void reportSessions(TextOut& out) const;
+
+  // The way-back table itself, for the console's `sessions` and for a host test: what this exit
+  // node believes each repeater holds as its way home (agent/Sessions.h).
+  const WayBackStore& waysBack() const { return waysBack_; }
 
   // One line for `status`.
   void describe(char* out, size_t cap) const;
@@ -592,7 +598,29 @@ class JobRunner {
     // Whether a login, a request or a console line of **this job** was answered: what makes a
     // silence afterwards worth the line that ends a load (meshmaster.dk's task p4.64-294).
     bool heardFromTheRepeater = false;
+    // ---------------------------------------- a job on the access list (task p1.33-97)
+    //
+    // **This job logs in to nobody**: the claim said `login: none` and the level it carried meets
+    // what the type needs (`entryMeetsTheNeed`), so `ensureSession` opened no session, reused
+    // none and sent nothing - the job's own first packet is the first thing on the air. What the
+    // result's `login` carries, and what `restoreAcl` reads to know that nothing was raised.
+    bool noLogin = false;
+    // The one blank login an unanswered first packet earns, made: once a job, whatever it came
+    // to, because a second would learn the same thing at another transaction's price.
+    bool silenceLoginMade = false;
+    // **The tier a login of this job was answered at, for the result's `loggedInAs`**, or
+    // nullptr: a static string from `permissionName`. Two logins write it, and only when they
+    // were answered **below** what the job needed - the blank login at admin of a pair granted at
+    // admin, and the blank login after a silence - because that answer is the evidence that the
+    // entry is gone or demoted. A `none` job that made no login at all carries none, which is
+    // what the server reads as *no login was made* rather than as a login that fell short.
+    const char* loggedInAs = nullptr;
   };
+
+  // What the blank login after a silence came to (task p1.33-97), which is the contract's own
+  // table: the packet goes out once more, the job is `unauthorized` with the tier, or the
+  // repeater answered nobody and the job is `unreachable`.
+  enum class AfterSilence : uint8_t { Again, Unauthorized, Unreachable };
 
   // The word a result carries for where it failed, or nullptr: the rule above, with success and
   // a job that logs in to nobody (CredentialClass::None - a trace) carrying none.
@@ -691,7 +719,34 @@ class JobRunner {
   bool probeReachable(const ClaimedJob& job, Context& ctx);
   // A login at the job's class if none is live: agent/LoginSequence.h's two tries, with the
   // probe between them on the one path that needs it. Returns Ok when there is a session to use.
+  //
+  // **Or no login at all** (task p1.33-97): a claim that says `login: none` at a level that meets
+  // what the type needs opens no session and reuses none, and the first thing on the air is the
+  // job's own request or line. A `none` claim at a level **below** the need is `unauthorized`
+  // here, with nothing sent, because the server said a word this pair cannot keep.
   Outcome ensureSession(const ClaimedJob& job, Context& ctx);
+  // **The blank login a `none` job makes when its first packet went unanswered** (task p1.33-97;
+  // the contract is agent/JobEnvelopes.h's `entryMeetsTheNeed` and EXIT-NODES §7). One login,
+  // once a job, on `readOwnEntryLevel` - this board's own key, no secret at all, no session
+  // stored - with the way back told before it, because a reply the repeater could not address is
+  // one of the things that silence can be. The answer says which:
+  //
+  //   at a level that meets the need   the packet goes out once more, and the result says
+  //                                    `afterSilence`. A line that **changes** something is not
+  //                                    sent twice: `Again` is answered all the same and the
+  //                                    caller sends nothing (`cliLine`'s `retry`, which is
+  //                                    already *this line may be sent twice*)
+  //   below the need                   `unauthorized`, with the tier on `loggedInAs`
+  //   no answer                        `unreachable`, which is what it was before the login
+  AfterSilence loginAfterSilence(const ClaimedJob& job, Context& ctx, const char* what);
+  // Whether this job's silence earns that login at all: a `none` job, the check not made yet, and
+  // **nothing of this job answered so far** - which is the contract's *the first request or line*.
+  // A `config.read` whose twentieth `get` was lost has already been answered nineteen times and
+  // knows its entry is at admin; it spends no transaction asking again. False for every job that
+  // logged in, so nothing of this costs a job of today's shape a packet.
+  bool silenceEarnsALogin(const Context& ctx) const {
+    return ctx.noLogin && !ctx.silenceLoginMade && !ctx.heardFromTheRepeater;
+  }
   // The sequence's logins on the air: agent/LoginSequence.h's exchange over this runner.
   class LoginOnTheAir;
   friend class LoginOnTheAir;
@@ -851,6 +906,12 @@ class JobRunner {
 
   AirtimeGate gate_;
   SessionStore sessions_;
+  // **The repeaters this exit node has told the way back to since it started** (task p1.33-97,
+  // agent/Sessions.h): by key and by the path it was told along, the oldest row replaced. A job
+  // that makes no login has no login to hang the telling on, so what owes one is this table -
+  // before the first send to a repeater along a path, before the first send after a reply came
+  // flooded, and with the blank login after a silence, and not otherwise.
+  WayBackStore waysBack_;
   // The flood scope's rule and its counts (agent/FloodScope.h, task p1.8-32).
   FloodPolicy flood_;
   // The region the job in hand named for its one flood, or nullptr (task p1.29-86). Points into
