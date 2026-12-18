@@ -315,13 +315,91 @@ TEST(Seams, NothingIsSentFromInsideOnPeerPathRecvAndTheWayBackIsTheRunnersSend) 
   EXPECT_NE(told.find("if (homeFrom_ != WayHome::Reversed) {"), std::string::npos);
   EXPECT_NE(told.find("if (homeSize < kFloodPathHashSize) {"), std::string::npos)
       << "D-33: one byte a hop is kept as evidence and sent along by nothing";
-  EXPECT_NE(told.find("dispatch(pkt)"), std::string::npos);
+  EXPECT_NE(told.find("dispatch(pkt, 0, AirSend::WayBack)"), std::string::npos)
+      << "through the same door every other frame goes through, and arming the way back's own relay slot";
   EXPECT_EQ(told.find("sendFlood"), std::string::npos) << "a way back is told along a path or not at all";
 
   // The runner tells it before a login that goes out direct, and nothing of it is awaited.
   const std::string runner = readFile(root / "lib/agent-core/src/JobRunner.cpp");
   EXPECT_NE(runner.find("tellTheWayBack(ctx, what);"), std::string::npos);
   EXPECT_EQ(runner.find("awaitReply(0, told"), std::string::npos) << "a way back is not a command and is not awaited";
+}
+
+// **The relay is listened for by the mesh and counted by the library** (task p1.34-99). The hash
+// of a packet is MeshCore's and only the board can take one, so the mesh holds the hashes and
+// answers *was this one heard again, and how long after*; the **window** is the library's, because
+// a window is a policy and this project walks its policies on a host. Nothing waits on the answer:
+// the whole of what reads it is the job's `air` and the job's log.
+TEST(Seams, TheMeshHoldsTheHashesAndTheLibraryHoldsTheWindow) {
+  const fs::path root(PROJECT_DIR);
+  const std::string iface = readFile(root / "lib/agent-core/include/agent/IMesh.h");
+  EXPECT_NE(iface.find("enum class AirSend : uint8_t { WayBack, Command };"), std::string::npos)
+      << "two sends are held at most: a way back and the send after it";
+  EXPECT_NE(iface.find("constexpr uint32_t kWayBackRelayWindowMs = 5000;"), std::string::npos)
+      << "the one window the library chooses rather than being given";
+  const size_t heard = iface.find("virtual RelayHeard relayHeard(AirSend which) const {");
+  ASSERT_NE(heard, std::string::npos) << "the default says nothing was watched";
+  EXPECT_NE(iface.find("return RelayHeard();", heard), std::string::npos);
+
+  // The board's half: the hash is taken at the send and at the frame, and nowhere else.
+  const std::string mesh = readFile(root / "src/mesh/AgentMesh.cpp");
+  EXPECT_NE(mesh.find("pkt->calculatePacketHash(watch.hash);"), std::string::npos)
+      << "the hash of the packet about to go out";
+  EXPECT_NE(mesh.find("noteRelayOf(pkt);"), std::string::npos) << "and of every frame that parsed";
+  const size_t recv = mesh.find("mesh::DispatcherAction AgentMesh::onRecvPacket(");
+  ASSERT_NE(recv, std::string::npos);
+  EXPECT_LT(recv, mesh.find("noteRelayOf(pkt);")) << "matched where every received frame passes";
+
+  // The library's half: it counts, and the only two things that read the count are the result's
+  // `air` and the job's log. Nothing of the runner waits, retries or fails on a relay.
+  const std::string runner = readFile(root / "lib/agent-core/src/JobRunner.cpp");
+  const size_t from = runner.find("void JobRunner::noteAir(");
+  ASSERT_NE(from, std::string::npos);
+  const size_t to = runner.find("\nvoid JobRunner::noteWayBackAir(", from);
+  ASSERT_NE(to, std::string::npos);
+  const std::string body = withoutComments(runner.substr(from, to - from));
+  EXPECT_NE(body.find("heard.afterMs <= windowMs"), std::string::npos) << "the window is held here";
+  for (const char* never : {"idle(", "spend(", "Outcome::", "sessions_.", "sendLogin", "awaitReply"}) {
+    EXPECT_EQ(body.find(never), std::string::npos)
+        << "a relay is evidence and nothing else: " << never << " has no business here";
+  }
+}
+
+// **A frame with another hash is never the relay** (task p1.34-99). What makes the listening
+// sound is that it is a hash and not a guess: `Packet::calculatePacketHash` is SHA-256 over the
+// payload type and the payload, so the copy a hop forwards hashes to the same value as the packet
+// that left here - and a frame of anybody else's hashes to something else and is passed over. The
+// match is `std::memcmp` over the whole of `MAX_HASH_SIZE`, never a prefix and never a length or
+// a type alone: those two are the cheap prefilter in front of the hash, and a frame that passes
+// them and does not match the hash is not counted.
+//
+// This is a seam test because the hashing is the board's: `FakeMesh` has no radio and hashes
+// nothing, so what a host test can hold is the result of a reading a test cannot make. The
+// citation for the reading itself is in `FakeMesh.h`'s answer manifest (`answer: relay-heard`),
+// which `Citations.EveryAnswerOfTheFakeCitesAFixtureOrAFirmwareFunction` holds against the pinned
+// source on disk.
+TEST(Seams, AFrameWithAnotherHashIsNeverTheRelay) {
+  const fs::path root(PROJECT_DIR);
+  const std::string mesh = readFile(root / "src/mesh/AgentMesh.cpp");
+  const size_t from = mesh.find("void AgentMesh::noteRelayOf(const mesh::Packet* pkt) {");
+  ASSERT_NE(from, std::string::npos);
+  const size_t to = mesh.find("\nIMesh::RelayHeard AgentMesh::relayHeard(", from);
+  ASSERT_NE(to, std::string::npos);
+  const std::string body = withoutComments(mesh.substr(from, to - from));
+
+  // The hash decides, over the whole of it.
+  EXPECT_NE(body.find("pkt->calculatePacketHash(hash);"), std::string::npos) << body;
+  EXPECT_NE(body.find("if (std::memcmp(watch.hash, hash, sizeof hash) != 0) continue;"), std::string::npos)
+      << "a frame whose hash is not this slot's is passed over, and the whole hash is compared: " << body;
+  // The type and the length are a prefilter in front of the hash and never a match of their own:
+  // every slot the loop marks heard has passed the memcmp above.
+  const size_t compare = body.find("std::memcmp(watch.hash, hash");
+  const size_t marked = body.find("watch.heard = true;");
+  ASSERT_NE(marked, std::string::npos) << body;
+  EXPECT_LT(compare, marked) << "nothing is counted before the hashes are held against each other: " << body;
+  // And the hash is taken once, of the frame, and not once per slot.
+  EXPECT_EQ(body.find("calculatePacketHash", body.find("calculatePacketHash") + 1), std::string::npos)
+      << "one hash a frame: " << body;
 }
 
 TEST(Seams, TheMeshTellsTheLibraryTheWidthItFloodsAt) {

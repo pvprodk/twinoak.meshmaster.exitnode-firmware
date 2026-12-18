@@ -599,7 +599,7 @@ TEST_F(LoopTest, AMeshThatCannotTraceIsNotAdvertisedTraceAndATraceSentAnywayIsUn
   EXPECT_EQ(mesh.logins(), 0);
   EXPECT_EQ(jobs.ran(), 1u);
   EXPECT_EQ(jobs.queueDepth(), 0) << "and the result was posted, so no job is left leased";
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport")));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport"))));
 }
 
 TEST_F(LoopTest, TheObservationBatchIsTheContractsShapeAndKeepsItsClientIdAcrossARetry) {
@@ -2860,7 +2860,7 @@ TEST_F(LoopTest, TheHeltecsLoopClaimsMaxAndWhatItHoldsHoweverOftenTheServerSaysM
   ASSERT_FALSE(server.claimHoldings().empty());
   EXPECT_TRUE(server.claimHoldings()[0].empty()) << "nothing is kept, so the list is empty and is still written";
   ASSERT_FALSE(server.results().empty());
-  EXPECT_TRUE(fake::followsShapeOf(server.results()[0].body, fake::contract("JobResultReport")))
+  EXPECT_TRUE(fake::followsShapeOf(server.results()[0].body, fake::withThePathsOfAJob(fake::contract("JobResultReport"))))
       << server.results()[0].body;
   EXPECT_EQ(std::count(server.calls().begin(), server.calls().end(), std::string("claim")), 1)
       << "one claim a pass, whatever the result's answer said";
@@ -3068,7 +3068,7 @@ TEST_F(LoopTest, AJobTheWakeHasNoTimeForIsFailedWithWakeBudgetAndItsResultIsPost
   EXPECT_EQ(memberOf(body, "outcome"), "failed") << body;
   EXPECT_EQ(memberOf(body, "transactions"), "0") << body;
   EXPECT_NE(body.find("wake budget"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << body;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "the budget is not a failure of the server's";
 }
 
@@ -3199,7 +3199,7 @@ TEST_F(LoopTest, AJobTheMeshCannotCarryIsDeclinedBeforeItIsPricedAgainstTheWake)
   EXPECT_EQ(memberOf(body, "transactions"), "0") << body;
   EXPECT_NE(body.find("this mesh cannot carry a "), std::string::npos) << body;
   EXPECT_EQ(body.find("wake budget"), std::string::npos) << "the reason is the mesh's, not the budget's: " << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << body;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "neither answer is a failure of the server's";
 }
 
@@ -3277,7 +3277,7 @@ TEST_F(LoopTest, ALocalJobIsPricedAtItsRepliesAndTheSameJobOnTheAirIsStillRefuse
   EXPECT_EQ(memberOf(refused, "transactions"), "0") << refused;
   EXPECT_NE(refused.find("needs about 952 s"), std::string::npos) << "the air's price, unmoved: " << refused;
   EXPECT_EQ(refused.find("answered without the air"), std::string::npos) << refused;
-  EXPECT_TRUE(fake::followsShapeOf(refused, fake::contract("JobResultReport"))) << refused;
+  EXPECT_TRUE(fake::followsShapeOf(refused, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << refused;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "neither answer is a failure of the server's";
 }
 
@@ -3311,7 +3311,7 @@ TEST_F(LoopTest, ALocalJobTooLargeForItsWakeIsRefusedAtTheLocalPriceAndSaysSo) {
   EXPECT_NE(body.find("needs about 272 s"), std::string::npos) << "the replies, not the gaps: " << body;
   EXPECT_NE(body.find("answered without the air"), std::string::npos) << body;
   EXPECT_EQ(body.find("needs about 952 s"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << body;
 }
 
 // The wake's **transaction** cap is the other half of the price, and a local job is not under it

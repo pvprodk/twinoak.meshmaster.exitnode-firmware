@@ -368,6 +368,25 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
 // The bound API §3 puts on a result's free text.
 constexpr size_t kMaxJobLogChars = 4000;
 
+// **What a job heard of its own packets** (task p1.34-99; meshmaster.dk's task p4.65-297's
+// `JobAir`). An exit node that sends direct through a hop hears that hop relay the packet on,
+// because the hop's own radio is the one it is in earshot of - and until now it said nothing
+// about it. Job 83257 of 17 December 2026 sent twelve packets in three attempts for one answer,
+// and that ten of the twelve had been relayed took MeshView read by hand.
+//
+// It is **evidence and nothing else**: nothing waits, is sent again or fails because a relay was
+// or was not heard. Absent from a job that sent nothing through a hop, and from every job of a
+// mesh that does not listen (`IMesh::relayHeard`), which is what `has()` below answers.
+struct JobAir {
+  int sent = 0;        // packets sent direct through one hop or more, the ways back included
+  int relayHeard = 0;  // those whose first hop was then heard sending them on, inside the window
+  int asked = 0;       // those of `sent` that expect an answer - a way back expects none
+  int answered = 0;    // the answers that came
+
+  // Nothing was sent through a hop, so there is nothing to say and the member is left out.
+  bool has() const { return sent > 0; }
+};
+
 struct JobReport {
   const char* clientId = "";
   Outcome outcome = Outcome::Failed;
@@ -440,6 +459,29 @@ struct JobReport {
   // out, which is every job that logged in as before and every result of an exit node built
   // before this.
   const char* login = nullptr;
+
+  // **Which way back this job told the repeater to send its replies along** (task p1.34-99;
+  // meshmaster.dk's task p4.65-297), last of all as `JobResultReport`'s own parameter order has
+  // it - after `login`, with `air` after these two. `pathUsed` above is the way **out**; this is
+  // the way **home**, in the order travelled homewards, and nothing that reads it reverses it. An
+  // empty list with `hasPathHome` true is *direct*, a way home of no hops at all.
+  //
+  // The two go **together or not at all**, which is what the one flag is for: a `pathHome` with no
+  // `pathHomeFrom` is a result the server refuses. `pathHomeFrom` is `wayHomeName()`'s word for
+  // where the hops came from - `reversed`, `flood` or `claim` - and where a job told more than one
+  // way back, both are the **last** one it told.
+  //
+  // **Absent** from a job that told no way back: every job whose sends all flooded, every job of a
+  // mesh that tells none, and every result of an exit node built before task p1.21-71.
+  bool hasPathHome = false;
+  const char* const* pathHome = nullptr;
+  int pathHomeCount = 0;
+  const char* pathHomeFrom = nullptr;
+
+  // **What this job heard its first hop do with its own packets**, last of all (task p1.34-99).
+  // Written whenever something went out direct through a hop and this mesh listens for the relay;
+  // absent otherwise, which is `JobAir::has()`.
+  JobAir air;
 };
 
 // The two words `JobReport::login` may carry, and the one a claim's `login` may (the server's

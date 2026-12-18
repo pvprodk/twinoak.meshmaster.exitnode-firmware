@@ -27,7 +27,7 @@ namespace mm {
 
 class ResultBuffer {
  public:
-  // **Ten kilobytes and eight results**, and the ten is not a round number: it is
+  // **Eleven kilobytes and eight results**, and the eleven is not a round number: it is
   // `JobRunner::kBodyCap`, the largest body the runner can write, so that **every result this
   // firmware can make fits the arena whole**. A result longer than the arena is refused and
   // counted as a drop, and an arena that could not hold the largest result would turn the worst
@@ -42,8 +42,13 @@ class ResultBuffer {
   // kept both. A claim hands over at most two jobs (kClaimMax) and a claim only happens after a
   // heartbeat the server answered, so results pile up only for the jobs that were already
   // running when it went away: two, plus whatever an earlier outage left. Eight results is room
-  // over, and ten kilobytes is one result of any size or a dozen small ones.
-  static constexpr size_t kCapacityBytes = 10240;
+  // over, and eleven kilobytes is one result of any size or a dozen small ones.
+  //
+  // It followed `kBodyCap` up to **11 264** in task p1.34-99, because the invariant above is the
+  // whole reason for the number: that task took the job's log from one kilobyte to two, the body
+  // grew by the same kilobyte to carry it, and an arena left at 10 240 would then have refused the
+  // largest result this firmware can make - which is the one an outage most needs kept.
+  static constexpr size_t kCapacityBytes = 11264;
   static constexpr size_t kMaxResults = 8;
 
   // Keep one result. `len` is the body's length without its NUL. Returns false only when the

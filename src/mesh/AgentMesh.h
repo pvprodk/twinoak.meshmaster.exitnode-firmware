@@ -135,6 +135,13 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   int describeWayHome(char hops[][8], int max) const override;
   void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) override;
 
+  // **What the first hop was heard doing with a packet of ours** (task p1.34-99): the hash of a
+  // send that went out direct through a hop is kept, and a frame carrying that hash is that
+  // packet one hop further on - `Packet::calculatePacketHash` is over the payload type and the
+  // payload, and a hop changes neither. Two sends at most are held, a way back and the send after
+  // it, and `onRecvPacket` is the one place a frame is matched against them.
+  RelayHeard relayHeard(AirSend which) const override;
+
   // The login reply carries no tag of ours (`tag` is left 0: the next RESPONSE from the peer);
   // the timestamp in the packet is what the repeater judges replays by and nothing else.
   SendResult sendLogin(const char* password, uint32_t& tag) override;
@@ -293,7 +300,10 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   const uint8_t* sharedSecret();
   // `clearBytes` is how much of the payload is printed as hex before the stars: 0 is the whole
   // frame, kLoginPayloadClearBytes a login with a password, kDatagramClearBytes a `password` line.
-  SendResult dispatch(mesh::Packet* pkt, size_t clearBytes = 0);
+  // `which` is which of the two relay slots this send arms (task p1.34-99): the way back's, or
+  // the command's, which is every other send of a job. A send that floods or goes to a pair of no
+  // hops arms neither - there is no hop to hear.
+  SendResult dispatch(mesh::Packet* pkt, size_t clearBytes = 0, AirSend which = AirSend::Command);
   // The one place a flood of this board goes out, scoped or not (task p1.8-32): the companion's
   // own `sendFloodScoped` (examples/companion_radio/MyMesh.cpp ~L491-499 at a2921870) - code 0
   // from the scope over this packet, code 1 left 0 - or `ROUTE_TYPE_FLOOD` with no codes at all
@@ -306,8 +316,19 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   // `Radio::getEstAirtimeFor` is not.
   uint32_t clearMsFor(int bytes, uint8_t hops);
   bool await(Awaiting what, uint32_t tag, uint32_t timeoutMs, void (*pump)());
-  void takeResponse(const uint8_t* data, size_t len, ReplyRoute route);
-  void takeText(const uint8_t* data, size_t len, ReplyRoute route);
+  void takeResponse(const uint8_t* data, size_t len, const mesh::Packet* pkt);
+  void takeText(const uint8_t* data, size_t len, const mesh::Packet* pkt);
+  // The hops a reply came home by, onto the reply the library reads (`MeshReply::home`, task
+  // p1.34-99): a flooded packet's own path as it arrived, and nothing at all for a direct one,
+  // which has had every hop take itself off the front. A path longer than the reply carries is
+  // left out whole rather than cut.
+  void noteReplyHome(const mesh::Packet* pkt);
+  // **Arm a relay slot for the packet about to go out** (task p1.34-99), and **match a frame
+  // against the two armed slots**. The hash is MeshCore's own, computed once per send and once per
+  // received frame - and only while a slot is armed that could still match, so a board between
+  // jobs hashes nothing at all.
+  void watchForRelay(const mesh::Packet* pkt, AirSend which);
+  void noteRelayOf(const mesh::Packet* pkt);
   // How a frame came home (agent/IMesh.h), from its own header: a direct packet took a path and
   // a flooded one was repeated by everybody that heard it.
   static ReplyRoute routeOf(const mesh::Packet* pkt) {
@@ -363,6 +384,26 @@ class AgentMesh : public mesh::Mesh, public IMesh, public observer::NeighbourLin
   uint8_t homePath_[mm::kWayBackPathBytes] = {};
   uint8_t homePathLen_ = 0;
   WayHome homeFrom_ = WayHome::Reversed;
+
+  // **The relay listener** (task p1.34-99): one slot per `AirSend`, armed by `dispatch` for a send
+  // that went out direct through a hop and cleared by `endJob`, so nothing of one job's air is
+  // counted against another's. `heard` is the **first** frame that carried the hash - a packet two
+  // hops away is relayed twice and the figure is about the first hop - and `afterMs` is how long
+  // after the send it came, which the library holds against its own window.
+  //
+  // `payloadLen` and `type` are the cheap half of the comparison: a frame whose payload is not the
+  // same length and the same type as ours is not our packet, and is answered without a hash at all.
+  struct RelayWatch {
+    bool armed = false;
+    bool heard = false;
+    uint8_t hash[MAX_HASH_SIZE] = {};
+    uint16_t payloadLen = 0;
+    uint8_t type = 0;
+    uint32_t atMs = 0;
+    uint32_t afterMs = 0;
+  };
+  static constexpr int kRelayWatches = 2;  // IMesh::AirSend's two, and no third
+  RelayWatch relayWatch_[kRelayWatches];
 
   MeshReply reply_;
   uint32_t waitingFor_ = 0;

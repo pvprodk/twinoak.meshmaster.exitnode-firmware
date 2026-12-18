@@ -299,7 +299,8 @@ them there is one peer and at most one awaited reply.
 | `sendTrace(roundTripHashes, hashBytes, hashSize, tag&)` | no | A trace along the round trip: the way out, the repeater, and the way back. `hashSize` is 1, 2, 4 or 8 — a trace packet cannot express three-byte hashes, and the library refuses such a path before it ever reaches you (`unsupported`, at no transaction). Needs no session and no login |
 | `awaitReply(tag, timeoutMs, pump)` | **yes** | Wait up to `timeoutMs` for the `Response` (or `Trace`) with this tag; `tag == 0` means *the next reply from the peer*. Pump your own mesh and call `pump` (when it is not null) while waiting. Return `true` with `reply()` filled, or `false` on silence. A reply with the wrong tag is not this one: drop it as a late reply, do not return it |
 | `awaitText(timeoutMs, pump)` | **yes** | The same for a CLI reply: the first text datagram of CLI data from the peer, which carries **no tag** at all |
-| `reply()` | no | The last reply an `await*` returned true for. Fill its `route` (unreleased, task p1.21-71): `ReplyRoute::Direct` for a reply that arrived along a path, `Flood` for one that was flooded, `NotKnown` — the default — for a mesh that cannot say. The library puts it in the job's log at every answered exchange and reads nothing else from it; a `NotKnown` is never read as *flooded* |
+| `reply()` | no | The last reply an `await*` returned true for. Fill its `route` (unreleased, task p1.21-71): `ReplyRoute::Direct` for a reply that arrived along a path, `Flood` for one that was flooded, `NotKnown` — the default — for a mesh that cannot say. The library puts it in the job's log at every answered exchange and reads nothing else from it; a `NotKnown` is never read as *flooded*. Since unreleased (task p1.34-99) fill `home` and `homeLen` as well, for a **flooded** reply: the hops that reply itself came home by, in the order travelled, as a MeshCore path — a `path_len` byte of `(hashSize - 1) << 6` and then `hopCount × hashSize` bytes of hash. The library names them in the job's log (*reply flooded via 89b8/6933*) and reads nothing else from them; `homeLen` 0 is *this mesh cannot say*, which is the default and what every mesh was. A direct reply has no such path to carry |
+| `relayHeard(which)` | no | **Was this exit node's own first hop heard sending one of these packets on?** (unreleased, task p1.34-99.) `which` is `AirSend::WayBack` or `AirSend::Command` — **two sends at most are held**, a way back and the send after it, which is every send the library has in flight at once. Answer a `RelayHeard`: `listened` false for *this send was not watched*, which covers a mesh that does not listen at all and any send that did not go through a hop; `heard` for *a frame that hashed to this packet arrived*; and `afterMs`, how long after the send it did. **The window is the library's** and not yours — the wait for that send's own answer, or `kWayBackRelayWindowMs` (5 000) for a way back — so what you keep is a time and never a verdict. **It has a default that says `listened` false**, so a mesh that overrides nothing carries no `air` at all and is the mesh it was. Cheap, const, never blocks: whatever work this costs belongs at the frame, not here |
 
 `uniqueTime()` is deliberately **not** on this interface. Every send draws its
 own timestamp and hands it back, so nothing in the library ever asks for one;
@@ -669,6 +670,55 @@ of the box. Answer 0 and nothing is waited.
 out and poor back fails where a flood might have got through — and then the job
 ends exactly as a silence has always ended it, `unreachable`, with nothing new
 tried. A trace shows both directions; a pin is the cure.
+
+**And the result says all of it** (unreleased, task p1.34-99;
+meshmaster.dk's task p4.65-297). Job 83257 of 17 December 2026 was a `telemetry`
+from Kibæk through DK_6933_Kibæk to TwinOak Nr Snede: twelve packets with the
+ways back, seven of them asking, one answer. Its log said *no reply (direct)* six
+times and named no hop at all — and the hop had in fact relayed ten of the twelve,
+which took seven hours of MeshView's packets read by hand to learn, of air this
+exit node had heard with its own radio. So three members of the result now say it,
+and the job's log names the hops:
+
+| Member | What it says |
+|---|---|
+| `pathHome` | the hops of the way back this job told, in the order travelled, or `[]` for a pair of no hops. **The last one told**, where a job told more than one |
+| `pathHomeFrom` | `reversed`, `flood` or `claim` — `WayBack::from`, which is the table of §3.9 above |
+| `air` | `{sent, relayHeard, asked, answered}`: packets sent direct through one hop or more, way backs included; those this exit node then heard its first hop send on; those of them that expect an answer; and the answers that came |
+
+`pathHome` and `pathHomeFrom` are **stored together or not at all** — a job that
+told no way back carries neither — and `air` is its own question: a job can tell a
+way back along hops nobody listened for. Both are absent from every result a mesh
+that overrides nothing writes, so nothing of the wire moves for a consumer that
+does none of this.
+
+**What the listening is.** `Packet::calculatePacketHash` is SHA-256 over the
+payload type and the payload and nothing else — the header, the path byte and the
+hops are all outside it (`src/Packet.cpp` ~L41–50 at the pin) — so the copy a hop
+forwards hashes to the same value as the packet that left here. Keep that hash at
+the send; when a frame arrives, hash it and compare. That is the whole of it, and
+it needs **no extra receive**: a direct packet's hop takes itself off the front of
+the path and sends the rest on, and a node in earshot of that hop takes the frame
+like any other (`Dispatcher::checkRecv` ~L219–240). This board hashes a frame only
+while a slot is armed and unheard and only after a type-and-length prefilter has
+said it could still match, so a board between jobs does no SHA-256 for this at
+all.
+
+**It is evidence and nothing else.** Nothing in the library waits, is sent again
+or fails because a relay was or was not heard: `relayHeard` is read at exactly two
+places, the counts behind `air` and the clause the job's log puts on each send
+(*login (acl) try 1: no reply (direct via 6933, relayed)*, or *relay not heard*).
+`test_seams` fails if anything of the runner's own machinery appears near it.
+
+**The job's log is 2 048 bytes** since this task (`JobLog`), because naming the
+hops at every send is what job 83256 of the same morning had already cost its
+beginning — whole entries fall off the front of a full log, and the beginning is
+what falls. `JobLog::add` now **measures the line first** and drops the front
+rather than cut the newest entry in half, where there is a front to drop: *whole
+entries go, not bytes* was only ever true of the oldest line before that. An entry
+longer than half the buffer is cut at the end as it always was. `ResultBuffer::kCapacityBytes` and `JobRunner::kBodyCap` moved with
+it, to 11 264, so that a result with the widest `data` this library writes and a
+full log still fits rather than being refused whole.
 
 ### 3.10 A console that reads every line as a region name
 

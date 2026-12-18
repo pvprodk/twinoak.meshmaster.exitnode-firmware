@@ -151,6 +151,12 @@ mesh::DispatcherAction AgentMesh::onRecvPacket(mesh::Packet* pkt) {
 
   hasRssi_ = takeRssi(pkt, rssiDbm_);
 
+  // **Was this a packet of ours, one hop further on?** (task p1.34-99) Here, before anything is
+  // released or dispatched, because this is where every frame that parsed passes - a relayed copy
+  // of ours is addressed to the repeater and not to this board, so nothing below would ever look
+  // at it. It counts nothing and changes nothing: it notes that the first hop was heard.
+  noteRelayOf(pkt);
+
   // An advert's bytes carry a name somebody else chose; the chat's bytes are other people's
   // conversation. Neither is printed as hex, whatever `log.frames` says. A TXT_MSG is a job's
   // frame only while a CLI reply is awaited - it is then the repeater's answer to us - and a
@@ -291,6 +297,10 @@ void AgentMesh::endJob() {
   awaiting_ = Awaiting::None;
   sensitiveAwait_ = false;
   reply_ = MeshReply();
+  // **And the relay listener** (task p1.34-99): a frame carrying a packet of the job that has just
+  // ended is no evidence about the next one, and a board between jobs hashes nothing because no
+  // slot is armed.
+  for (RelayWatch& watch : relayWatch_) watch = RelayWatch();
   // The ECDH secret is the one thing here that is worth wiping rather than dropping.
   volatile uint8_t* p = peerSecret_;
   for (size_t i = 0; i < sizeof peerSecret_; i++) p[i] = 0;
@@ -419,8 +429,10 @@ IMesh::WayBack AgentMesh::tellTheWayBack() {
   std::memcpy(out.path, back, carried);
   out.clearMs = clearMsFor(bytes, hops);
   // Through `dispatch`, so the frame is logged like any other; `haveOutPath_` holds, so it goes
-  // direct along the path and never floods.
-  if (dispatch(pkt) != SendResult::Direct) {
+  // direct along the path and never floods. It arms the **way back's** relay slot and not the
+  // command's (task p1.34-99): the send that follows it takes the other one, and the pair is what
+  // one exchange of this library puts on the air.
+  if (dispatch(pkt, 0, AirSend::WayBack) != SendResult::Direct) {
     out.how = WayBack::How::Failed;
     return out;
   }
@@ -509,14 +521,78 @@ SendResult AgentMesh::floodOut(mesh::Packet* pkt) {
   return SendResult::Flood;
 }
 
-SendResult AgentMesh::dispatch(mesh::Packet* pkt, size_t clearBytes) {
+SendResult AgentMesh::dispatch(mesh::Packet* pkt, size_t clearBytes, AirSend which) {
   if (pkt == nullptr) return SendResult::Failed;
   logFrame("tx", pkt, true, clearBytes);
   if (haveOutPath_) {
+    // **Before it goes**, so that the hash is held even if the first hop relays it before this
+    // call returns (task p1.34-99). `sendDirect` writes the path into the packet and nothing of
+    // either touches the payload, which is all the hash is taken over.
+    watchForRelay(pkt, which);
     sendDirect(pkt, outPath_, outPathLen_);
     return SendResult::Direct;
   }
   return floodOut(pkt);
+}
+
+// --------------------------------------- the relay this exit node hears (task p1.34-99)
+//
+// **A hop relays a packet of ours and this board hears it**, because the hop's radio is the one it
+// is in earshot of. The relayed copy is the same packet: `Packet::calculatePacketHash` is a
+// SHA-256 over the payload type and the payload (`src/Packet.cpp` ~L41-50 at a2921870), and a hop
+// changes neither - it takes its own hash off the front of the path and retransmits the rest. So a
+// frame whose hash is one this board has just sent **is** that packet, one hop on.
+//
+// Evidence and nothing else: nothing of this board waits, retries or fails on it.
+
+void AgentMesh::watchForRelay(const mesh::Packet* pkt, AirSend which) {
+  // Only a send that really goes through a hop: a pair of no hops is a direct packet nobody
+  // forwards, and a flood never reaches here at all.
+  if (pkt == nullptr || (outPathLen_ & 63) == 0) return;
+  RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+  watch = RelayWatch();
+  watch.armed = true;
+  watch.payloadLen = pkt->payload_len;
+  watch.type = pkt->getPayloadType();
+  watch.atMs = millis();
+  pkt->calculatePacketHash(watch.hash);
+}
+
+void AgentMesh::noteRelayOf(const mesh::Packet* pkt) {
+  if (pkt == nullptr) return;
+  // The cheap half first, and on every frame: a frame of another type or another payload length is
+  // not a packet of ours, and is answered without a hash. Only a frame that could still match any
+  // armed slot is hashed, so a board between jobs - and a board whose job is not waiting on a
+  // direct send - does no SHA-256 for this at all.
+  const uint8_t type = pkt->getPayloadType();
+  bool couldMatch = false;
+  for (const RelayWatch& watch : relayWatch_) {
+    if (watch.armed && !watch.heard && watch.type == type && watch.payloadLen == pkt->payload_len) couldMatch = true;
+  }
+  if (!couldMatch) return;
+  uint8_t hash[MAX_HASH_SIZE];
+  pkt->calculatePacketHash(hash);
+  for (RelayWatch& watch : relayWatch_) {
+    if (!watch.armed || watch.heard) continue;
+    if (watch.type != type || watch.payloadLen != pkt->payload_len) continue;
+    if (std::memcmp(watch.hash, hash, sizeof hash) != 0) continue;
+    // The **first** one only: a packet two hops away is relayed twice and the figure is about the
+    // first hop. The window itself is the library's (`JobRunner::noteAir`), which is why what is
+    // kept here is how long after the send it came and not a verdict.
+    watch.heard = true;
+    watch.afterMs = millis() - watch.atMs;
+    LOG_D("mesh: the first hop was heard relaying a %s of ours, %lu ms after it went",
+          payloadTypeName(type), static_cast<unsigned long>(watch.afterMs));
+  }
+}
+
+IMesh::RelayHeard AgentMesh::relayHeard(AirSend which) const {
+  const RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+  RelayHeard out;
+  out.listened = watch.armed;
+  out.heard = watch.heard;
+  out.afterMs = watch.afterMs;
+  return out;
 }
 
 SendResult AgentMesh::sendLogin(const char* password, uint32_t& tag) {
@@ -673,7 +749,24 @@ int AgentMesh::searchPeersByHash(const uint8_t* hash) {
 
 void AgentMesh::getPeerSharedSecret(uint8_t* dest_secret, int) { std::memcpy(dest_secret, sharedSecret(), PUB_KEY_SIZE); }
 
-void AgentMesh::takeText(const uint8_t* data, size_t len, ReplyRoute route) {
+// **The hops a reply came home by** (task p1.34-99), for the job's log to name them: a flooded
+// packet arrives with its own path, appended one hop at a time in the order travelled
+// (`routeRecvPacket`, src/Mesh.cpp ~L344-356 at the pin), and a direct one has had each hop take
+// itself off the front and names none by the time it is here. A path longer than `MeshReply::home`
+// carries is left out **whole**: half a path names the wrong hops, and `homeLen` 0 is *no hops
+// named* either way.
+//
+// It is read for the log and for nothing else. The way home a `tellTheWayBack()` tells is still
+// task p1.34-98's `homePath_`, which only `onPeerPathRecv` writes.
+void AgentMesh::noteReplyHome(const mesh::Packet* pkt) {
+  if (pkt == nullptr || !pkt->isRouteFlood()) return;
+  const size_t bytes = static_cast<size_t>(pkt->getPathHashCount()) * pkt->getPathHashSize();
+  if (bytes == 0 || bytes > sizeof reply_.home) return;
+  std::memcpy(reply_.home, pkt->path, bytes);
+  reply_.homeLen = static_cast<uint8_t>(pkt->path_len);
+}
+
+void AgentMesh::takeText(const uint8_t* data, size_t len, const mesh::Packet* pkt) {
   // A CLI reply carries the repeater's own timestamp and no tag, so every text of CLI data from
   // the peer is handed through while one is awaited - and **which of them is this line's answer
   // is the library's to decide** (task p1.10-49, `JobRunner::awaitCliReply`): the line went out
@@ -689,11 +782,12 @@ void AgentMesh::takeText(const uint8_t* data, size_t len, ReplyRoute route) {
   }
   reply_ = MeshReply();
   reply_.kind = MeshReply::Kind::Text;
-  reply_.route = route;
+  reply_.route = routeOf(pkt);
+  noteReplyHome(pkt);
   std::memcpy(reply_.text, text, sizeof reply_.text);
 }
 
-void AgentMesh::takeResponse(const uint8_t* data, size_t len, ReplyRoute route) {
+void AgentMesh::takeResponse(const uint8_t* data, size_t len, const mesh::Packet* pkt) {
   if (len < 4) return;
   if (awaiting_ == Awaiting::Text) {
     // A RESPONSE while a CLI reply is awaited is an old one that took another route home.
@@ -713,7 +807,8 @@ void AgentMesh::takeResponse(const uint8_t* data, size_t len, ReplyRoute route) 
   }
   reply_ = MeshReply();
   reply_.kind = MeshReply::Kind::Response;
-  reply_.route = route;
+  reply_.route = routeOf(pkt);
+  noteReplyHome(pkt);
   reply_.tag = tag;
   size_t n = len - 4;
   if (n > sizeof reply_.data) n = sizeof reply_.data;
@@ -726,9 +821,9 @@ void AgentMesh::onPeerDataRecv(mesh::Packet* pkt, uint8_t type, int, const uint8
   // The packet's own header says how the reply came home (task p1.21-71): a repeater answers
   // direct along a way back it holds and floods when it holds none.
   if (type == PAYLOAD_TYPE_RESPONSE) {
-    takeResponse(data, len, routeOf(pkt));
+    takeResponse(data, len, pkt);
   } else if (type == PAYLOAD_TYPE_TXT_MSG) {
-    takeText(data, len, routeOf(pkt));
+    takeText(data, len, pkt);
   }
 }
 
@@ -773,7 +868,7 @@ bool AgentMesh::onPeerPathRecv(mesh::Packet* pkt, int, const uint8_t*, uint8_t* 
             static_cast<unsigned>(homeHops), static_cast<unsigned>(homeSize));
     }
   }
-  if (extra_type == PAYLOAD_TYPE_RESPONSE && extra != nullptr) takeResponse(extra, extra_len, routeOf(pkt));
+  if (extra_type == PAYLOAD_TYPE_RESPONSE && extra != nullptr) takeResponse(extra, extra_len, pkt);
   // **false**: nothing is sent from in here. A reciprocal path *is* sent since task p1.21-71 -
   // it is how a reply comes home along the hops the request went out by - but it is sent from
   // `tellTheWayBack()` above, by the job runner, before a login that goes out direct: past the
@@ -792,6 +887,7 @@ void AgentMesh::onTraceRecv(mesh::Packet* pkt, uint32_t tag, uint32_t, uint8_t f
   reply_ = MeshReply();
   reply_.kind = MeshReply::Kind::Trace;
   reply_.route = routeOf(pkt);
+  noteReplyHome(pkt);
   reply_.tag = tag;
   reply_.traceFlags = flags;
   reply_.traceHashBytes = path_len > MAX_PATH_SIZE ? MAX_PATH_SIZE : path_len;

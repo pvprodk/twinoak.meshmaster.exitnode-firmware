@@ -246,7 +246,7 @@ void appendReply(char* joined, size_t cap, const char* reply, bool& first) {
 // reply begins `OK - loaded` is the whole of the answer. What it came to is `said`, and the last
 // try's reply is left in `reply` for the caller to judge the entry by.
 //
-// **One line in the log**, whatever happened, because a job's log is 1 024 bytes and the evidence
+// **One line in the log**, whatever happened, because a job's log is 2 048 bytes and the evidence
 // of the rest of the apply is worth more than three sentences about one blank line. The reply's
 // own bytes are **not** in it: a console reply can be the echo of a `password` line, and no
 // reply's bytes are ever a log line's argument here (JobRunner's awaitCliReply holds the same

@@ -537,8 +537,9 @@ TEST_F(FloodTest, ADirectSendCarriesNoScopeAndCountsNothing) {
   EXPECT_EQ(runner.floodCounts().answeredUnscoped, 0u);
   EXPECT_EQ(runner.floodCounts().unanswered, 0u);
   // Since task p1.21-71 an answered exchange says how its reply came home as well, inside the
-  // same brackets: `(direct, reply direct)`. The shape of the **send** is still `direct`.
-  EXPECT_NE(body.find("(direct, reply direct)"), std::string::npos) << body;
+  // same brackets, and since task p1.34-99 it names the hops it went through:
+  // `(direct via 1122/3344, reply direct)`. The shape of the **send** is still `direct`.
+  EXPECT_NE(body.find("(direct via 1122/3344, reply direct)"), std::string::npos) << body;
   EXPECT_EQ(body.find("flood,"), std::string::npos) << "no line of a direct job's log names a flood's shape";
 }
 

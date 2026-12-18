@@ -126,10 +126,19 @@
 namespace mm {
 
 // A result's free text, bounded here rather than at the envelope: 4 000 characters is what API §3
-// allows and a kilobyte is more than any of these jobs has to say. When it fills, the oldest
-// entries go - what a job did last is what a reader of its page wants. Nothing that could need
-// redacting ever reaches it: a password is never an argument of any line the runner adds, and
-// the .NET agent's redactor has nothing to do here because there is nothing to redact.
+// allows. When it fills, the oldest entries go - what a job did last is what a reader of its page
+// wants. Nothing that could need redacting ever reaches it: a password is never an argument of
+// any line the runner adds, and the .NET agent's redactor has nothing to do here because there is
+// nothing to redact.
+//
+// **Two kilobytes since task p1.34-99**, where it was one. A kilobyte was "more than any of these
+// jobs has to say" until a job's log started naming the hop of every send and every way back, and
+// it was not true before that either: job 83256 of 17 December 2026 lost its beginning, and the
+// first thing a long job drops is the login that explains everything after it. The kilobyte costs
+// a kilobyte of a V3's static RAM here and another in `kBodyCap` below, which is what carries it -
+// `tools/ram-figures.json` has the figures and that task's report has the arithmetic. The same
+// task made `add` drop the front rather than cut the **newest** entry in half, which is the other
+// half of *whole entries go, not bytes*.
 //
 // **One entry per line** (task p1.10-38), as MeshMaster.Agent's own `JobLog.Append` writes it:
 // *The agent's log* on a job's page is a `<pre>` with `whitespace-pre-wrap`, so it keeps the
@@ -145,7 +154,21 @@ class JobLog {
   }
 
   void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-    if (len_ + 2 >= sizeof buf_) drop();
+    // **The entry that will not fit is not cut in half: the front goes first** (task p1.34-99).
+    // *Whole entries go, not bytes* is what `drop()` below is for, and a log whose **newest** line
+    // is half a sentence is the one thing that promise cannot mean - which is what a 22-transaction
+    // read came to once every send named its hops. So the length is measured first, and the front
+    // is dropped where this entry really does not fit. Two guards keep that cheap and safe: there
+    // must be a front to drop (half the buffer and more, which is where `drop()` cuts), and an
+    // entry longer than half the buffer is cut at the end exactly as it always was, because there
+    // is nothing better to do with it.
+    va_list probe;
+    va_start(probe, fmt);
+    const int want = std::vsnprintf(nullptr, 0, fmt, probe);
+    va_end(probe);
+    const size_t need = want > 0 ? static_cast<size_t>(want) : 0;
+    const size_t separator = len_ > 0 ? 1u : 0u;
+    if (len_ + 2 >= sizeof buf_ || (len_ > sizeof buf_ / 2 && len_ + separator + need + 1 > sizeof buf_)) drop();
     if (len_ > 0) {
       buf_[len_++] = '\n';
       buf_[len_] = '\0';
@@ -179,7 +202,7 @@ class JobLog {
     len_ -= cut;
   }
 
-  char buf_[1024] = {0};
+  char buf_[2048] = {0};
   size_t len_ = 0;
 };
 
@@ -215,7 +238,15 @@ class JobRunner {
   // instead - raw lines first, then trailing values, each said in the JSON - so the bound above is
   // what a real read needs and not what a read is allowed to need (ConfigRead.h).
   static constexpr size_t kDataCap = 8192;
-  static constexpr size_t kBodyCap = 10240;  // the data, the envelope and the log
+  // The data, the envelope and the log. **11 264 since task p1.34-99**, where it was 10 240: the
+  // job's log went from one kilobyte to two in that task, and the body is what carries it. The
+  // sum it has to hold is `kJobResultPrefixCap` (512) + the data (8 192) + the log escaped (2 047
+  // characters, with a `'\n'` between entries going out as two bytes: some 2 110) + the members
+  // after it (`failedAt`, `loggedInAs`, the clock's pair, `regionLoad`, `login`, `pathHome`,
+  // `pathHomeFrom` and `air`: some 300), which is 11 114. At 10 240 a `config.read` that filled
+  // both its data and its log would have been **refused whole** - `writeJobResult` answers 0 and
+  // the result is lost - and a 34-line `config.read` is exactly the job whose log fills.
+  static constexpr size_t kBodyCap = 11264;
 
   // The scratch every job shares. One instance, the runner's own, and not automatic: the
   // Arduino loop task has 8 KB of stack and a neighbour list alone is more than that. Until task
@@ -595,10 +626,28 @@ class JobRunner {
     bool wayBackRetold = false;  // the once-a-job telling a flooded reply buys has been spent
     bool wayBackNoted = false;   // the one sentence a job about a mesh that tells none
     // Why one is owed, as the job's log says it when it goes: a static string, and nullptr for
-    // the ordinary telling before a direct login. The log is 1 024 bytes and whole entries fall
+    // the ordinary telling before a direct login. The log is 2 048 bytes and whole entries fall
     // off the front of it (JobLog above), so the reason is part of the line that tells the way
     // back rather than a line of its own - a job's evidence is worth more than a second sentence.
     const char* wayBackWhy = nullptr;
+    // -------------------------------------------- the paths of a job (task p1.34-99)
+    //
+    // **The way back this job told last**, for the result's `pathHome` and `pathHomeFrom`: the
+    // path exactly as it went out (`IMesh::WayBack::path`, the encoded `path_len` byte and its
+    // bytes) and which of the three ways home it was. `hasWayBackTold` false is a job that told
+    // none, and such a result carries neither member. Where a job told more than one, this is the
+    // last - which is the one the repeater holds.
+    bool hasWayBackTold = false;
+    WayHome wayBackToldFrom = WayHome::Reversed;
+    uint8_t wayBackToldLen = 0;
+    uint8_t wayBackToldPath[kWayBackPathBytes] = {};
+    // **What the first hop was heard doing with this job's own packets**, for the result's `air`.
+    JobAir air;
+    // A way back has gone out and its relay has not been accounted for yet. It awaits no answer,
+    // so it has no wait of its own to be heard inside: it is counted when the send after it has
+    // had its answer or its silence, or at the end of the job where nothing followed it, and
+    // either way against `kWayBackRelayWindowMs`.
+    bool wayBackAirPending = false;
     // ---------------------------------------------- a region load is closed (task p1.33-96)
     //
     // **What the line that ends a region load came to in this job**, which is what the result's
@@ -797,7 +846,7 @@ class JobRunner {
   // What it came to lands on `ctx.regionLoad`.
   //
   // `why` is why it went out, as a static string, and it is **part of the one line this writes**
-  // rather than a line of its own - the same reason `wayBackWhy` is: a job's log is 1 024 bytes
+  // rather than a line of its own - the same reason `wayBackWhy` is: a job's log is 2 048 bytes
   // and the evidence of what the job itself did is worth more than a second sentence.
   void closeRegionLoad(const ClaimedJob& job, Context& ctx, const char* why);
   // The check after a console line went unanswered: once a job, and only where a login, a request
@@ -911,8 +960,25 @@ class JobRunner {
   };
   FloodMode scopeTheNextSend();
   void noteSend(SendResult sent, FloodMode mode);
-  // The words a job's log line prints for a send: `direct`, `flood, scope dk`, `flood, unscoped`.
+  // The words a job's log line prints for a send: `direct via 6933`, `flood, scope dk`,
+  // `flood, unscoped`. **The hops since task p1.34-99**: a job's log named no hop at all, and
+  // reading job 83257's *no reply (direct)* six times said nothing about which repeater had been
+  // asked to carry it. A direct send to a pair of no hops is `direct` as it always was.
   void describeSend(SendResult sent, FloodMode mode, char* out, size_t cap) const;
+
+  // ---- what the air heard of a send (task p1.34-99) ----
+  //
+  // **Counted after the send's wait, because that is the window.** `windowMs` is the wait this
+  // send was given; a relay heard later than that belongs to no send of this exchange and is not
+  // counted. `shape` is `describeSend`'s words, and this appends `, relayed` or `, relay not
+  // heard` to them so that the line a reader sees says both which hop and what it did. A send
+  // the mesh did not watch - a flood, a pair of no hops, a mesh that does not listen - moves no
+  // count and adds no clause, so a job's log reads exactly as it did before this task.
+  void noteAir(Context& ctx, IMesh::AirSend which, uint32_t windowMs, bool answered, char* shape, size_t cap);
+  // The way back's own, at `kWayBackRelayWindowMs`: it awaits no answer, so it is accounted when
+  // the send after it has finished waiting, or at the end of a job that sent nothing after it.
+  // `asked` and `answered` are untouched - a way back is not a command and nothing answers it.
+  void noteWayBackAir(Context& ctx);
 
   IMesh* mesh_ = nullptr;
   IUplink* server_ = nullptr;

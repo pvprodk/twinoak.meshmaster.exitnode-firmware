@@ -95,6 +95,47 @@ uint8_t homeToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& ha
   return hopsToBytes(job.pathHomeHops, job.pathHomeCount, out, cap, hashSize);
 }
 
+// **The hops of a path, as a job's log names them** (task p1.34-99): `lead` and then the hashes as
+// hex with a `/` between, in the order travelled - `direct via 89b8/6933`, ` way back 89b8/6933`.
+// Lowercase, because every hop this firmware prints anywhere is lowercase hex and so is every hop
+// of `pathUsed` and `path.home` on the wire.
+//
+// **A path of no hops appends nothing at all**, `lead` included: a pair with no repeater between
+// has no hop to name, and `direct` is the whole of what there is to say about it - which is what
+// every job's log said before this task and what a reader of an old one still reads. Nothing is
+// written past `cap`, and a hop that would not fit stops the list where it is rather than being
+// cut in half.
+void appendHops(char* out, size_t cap, const char* lead, const char hops[][8], int count) {
+  if (out == nullptr || cap == 0 || count <= 0) return;
+  size_t n = std::strlen(out);
+  const size_t leadLen = std::strlen(lead);
+  if (n + leadLen + 1 >= cap) return;
+  std::memcpy(out + n, lead, leadLen);
+  n += leadLen;
+  out[n] = '\0';
+  for (int i = 0; i < count; i++) {
+    const size_t len = std::strlen(hops[i]);
+    if (n + len + (i > 0 ? 1u : 0u) + 1 > cap) return;
+    if (i > 0) out[n++] = '/';
+    std::memcpy(out + n, hops[i], len);
+    n += len;
+    out[n] = '\0';
+  }
+}
+
+// The same, over a path held as MeshCore's own bytes: the encoded `path_len` byte - six bits of
+// hop count, two of hop width - and the hashes behind it. This is the shape a way back told and a
+// reply's own path are kept in (`IMesh::WayBack::path`, `MeshReply::home`).
+void appendPathBytes(char* out, size_t cap, const char* lead, const uint8_t* path, uint8_t pathLen) {
+  const int size = (pathLen >> 6) + 1;
+  int count = pathLen & 63;
+  if (path == nullptr || count <= 0) return;
+  if (count > kMaxClaimPathHops) count = kMaxClaimPathHops;
+  char hops[kMaxClaimPathHops][8];
+  for (int i = 0; i < count; i++) toHexLower(&path[static_cast<size_t>(i) * size], static_cast<size_t>(size), hops[i]);
+  appendHops(out, cap, lead, hops, count);
+}
+
 bool startsWithOk(const char* text) { return text != nullptr && text[0] == 'O' && text[1] == 'K'; }
 
 bool sameKey(const char* a, const char* b) {
@@ -242,6 +283,17 @@ void JobRunner::tellTheWayBack(Context& ctx, const char* what) {
     return;
   }
   ctx.waysBackTold++;
+  // **What the result says this job told** (task p1.34-99): the path exactly as it went out and
+  // which of the three it was, kept over the one the telling before it wrote - the last way back
+  // told is the one the repeater holds, and that is what `pathHome` reports.
+  ctx.hasWayBackTold = true;
+  ctx.wayBackToldFrom = told.from;
+  ctx.wayBackToldLen = told.pathLen;
+  std::memcpy(ctx.wayBackToldPath, told.path, sizeof ctx.wayBackToldPath);
+  // The relay of the *previous* way back, if one is still owed an answer: the mesh holds two
+  // sends and a second way back takes the first one's slot (task p1.34-99).
+  noteWayBackAir(ctx);
+  ctx.wayBackAirPending = true;
   // **Remembered, by key and by path** (task p1.33-97): a job that makes no login has no login to
   // tell one before, so what owes one is this table - and a packet that left here is what writes
   // a row. The repeater keeps the path in flash with the entry, so nothing of this has to be told
@@ -253,24 +305,23 @@ void JobRunner::tellTheWayBack(Context& ctx, const char* what) {
     // whose `home` changes is told again where one whose `home` is the same is not.
     waysBack_.note(ctx.job->repeaterKey, told.path, told.pathLen, true);
   }
-  // One line, with the reason in it: the job's log is 1 024 bytes and a second sentence costs a
-  // job its earliest evidence (JobLog, and task p1.10-47's own note about this). Where the way
-  // back is the way out reversed - every claim of today's shape, and every job before task
-  // p1.34-98 - it is the line it always was; the two clauses below are the two new cases.
-  if (told.narrowHomeIgnored) {
-    g_log.add("way back%s: %u hop(s), %lu ms to clear - the way home is 1 byte a hop, so the way out reversed "
-              "went instead (D-33)",
-              why, static_cast<unsigned>(told.hops), static_cast<unsigned long>(told.clearMs));
-  } else if (told.from == WayHome::Flood) {
-    g_log.add("way back%s: %u hop(s) the reply came home by, %lu ms to clear", why, static_cast<unsigned>(told.hops),
-              static_cast<unsigned long>(told.clearMs));
-  } else if (told.from == WayHome::Claim) {
-    g_log.add("way back%s: %u hop(s) the claim named as the way home, %lu ms to clear", why,
-              static_cast<unsigned>(told.hops), static_cast<unsigned long>(told.clearMs));
-  } else {
-    g_log.add("way back%s: %u hop(s), %lu ms to clear", why, static_cast<unsigned>(told.hops),
-              static_cast<unsigned long>(told.clearMs));
-  }
+  // One line, with the reason in it: the job's log is bounded and a second sentence costs a job
+  // its earliest evidence (JobLog, and task p1.10-47's own note about this).
+  //
+  // **The hops by name since task p1.34-99**: `way back 89b8/6933 (flood), 1435 ms to clear`. A
+  // count of hops said nothing about *which* repeaters were asked to carry a reply home, which is
+  // the whole question job 83257 of 17 December could not be read for - so the count is gone and
+  // the hops themselves are here, which is strictly more than the count ever was. A way back of no
+  // hops - the empty path of a direct pair - has none to name and says so. The word in the
+  // parentheses is `wayHomeName`'s, which is the very word the result's `pathHomeFrom` carries, so
+  // the log and the result say the same thing in the same language.
+  char hops[96] = {0};
+  appendPathBytes(hops, sizeof hops, "", told.path, told.pathLen);
+  g_log.add("way back%s %s (%s%s), %lu ms to clear", why, hops[0] != '\0' ? hops : "no hops",
+            wayHomeName(told.from),
+            told.narrowHomeIgnored ? "; the way home is 1 byte a hop, so the way out reversed went instead (D-33)"
+                                   : "",
+            static_cast<unsigned long>(told.clearMs));
   // The hops have to be clear before the send that follows it, or the two race each other at the
   // first repeater. The figure is the mesh's own, from the packet's airtime and the delay a hop
   // adds; it is inside the slot this transaction already holds.
@@ -282,9 +333,58 @@ void JobRunner::tellTheWayBackIfOwed(Context& ctx, const char* what) {
   tellTheWayBack(ctx, what);
 }
 
+// ------------------------------------- what the air heard of a send (task p1.34-99)
+//
+// **An exit node hears its own first hop relay a packet**, because that hop's radio is the one it
+// is in earshot of. `IMesh::relayHeard` is the mesh's answer about one send - whether its hash was
+// held at all, whether a frame carrying it came back, and how long after - and the window is this
+// file's: the wait the send was given, or `kWayBackRelayWindowMs` for a way back, which awaits
+// nothing.
+//
+// It is **evidence and nothing else**. Nothing here waits, retries or fails on it, and a mesh that
+// says `listened` false - a flood, a pair of no hops, a host's mesh, the Walter's link - moves no
+// count and adds no word to the log, so such a job reads exactly as it did before this task.
+
+void JobRunner::noteAir(Context& ctx, IMesh::AirSend which, uint32_t windowMs, bool answered, char* shape,
+                        size_t cap) {
+  const IMesh::RelayHeard heard = mesh_->relayHeard(which);
+  if (!heard.listened) return;
+  const bool inTime = heard.heard && heard.afterMs <= windowMs;
+  ctx.air.sent++;
+  ctx.air.asked++;
+  if (answered) ctx.air.answered++;
+  if (inTime) ctx.air.relayHeard++;
+  // The clause the job's log carries, inside the same parentheses as the hops: `(direct via 6933,
+  // relayed)` or `(direct via 6933, relay not heard)`.
+  if (shape == nullptr) return;
+  const size_t n = std::strlen(shape);
+  const char* clause = inTime ? ", relayed" : ", relay not heard";
+  if (n + std::strlen(clause) + 1 > cap) return;
+  std::snprintf(shape + n, cap - n, "%s", clause);
+}
+
+void JobRunner::noteWayBackAir(Context& ctx) {
+  if (!ctx.wayBackAirPending) return;
+  ctx.wayBackAirPending = false;
+  const IMesh::RelayHeard heard = mesh_->relayHeard(IMesh::AirSend::WayBack);
+  if (!heard.listened) return;
+  // A way back is a packet sent direct through a hop, so it counts in `sent`; it is **not** one of
+  // `asked`, because nothing answers a way back and nothing waits for one (IMesh::tellTheWayBack).
+  ctx.air.sent++;
+  if (heard.heard && heard.afterMs <= kWayBackRelayWindowMs) ctx.air.relayHeard++;
+}
+
 void JobRunner::noteReplyRoute(Context& ctx, const char* shape, char* how, size_t cap) {
   const ReplyRoute route = mesh_->reply().route;
   std::snprintf(how, cap, "%s, reply %s", shape, replyRouteName(route));
+  // **And the hops it came home through** (task p1.34-99): `reply flooded via 89b8/6933`. A
+  // flooded reply arrives with the hops that forwarded it on its own path, appended one at a time
+  // in the order travelled; a direct one has had each hop take itself off the front and names
+  // none, so only a flood has anything to add here. The hops are evidence for a reader of the
+  // job's page: they are the way this reply really came home, beside the way the request went out
+  // which the same line already says. What a way back is told along is still `wayHome()`'s and
+  // task p1.34-98's - this names a path and tells nobody about it.
+  appendPathBytes(how, cap, " via ", mesh_->reply().home, mesh_->reply().homeLen);
   if (route != ReplyRoute::Flood) return;
   // **And this repeater holds no way back of ours after all** (task p1.33-97): a repeater answers
   // a direct request along the `out_path` it holds and floods when it holds none, so a flooded
@@ -417,7 +517,7 @@ bool JobRunner::awaitLoginReply(const ClaimedJob& job, Context& ctx, const char*
 // A job that made no login of its own - a reused session, a `trace`, a job nothing was sent for -
 // never reaches here, which is the third absence and needs no test of its own.
 // **It says nothing in the job's log**, which is the one decision here that is not the spec's.
-// That log is 1 024 bytes and whole entries fall off the front of it when it fills (JobLog), and
+// That log is 2 048 bytes and whole entries fall off the front of it when it fills (JobLog), and
 // a long job - a 34-line `config.read`, an `acl.set` confirmed by a blank login - spends the
 // whole of it on what it did. A line per answered login would push that evidence out to say
 // again what the result already carries as two numbers, which is the one place the server reads
@@ -480,13 +580,19 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     g_log.add("%s: the packet could not be built", what);
     return LoginResult::Failed;
   }
-  char shape[48];
+  char shape[96];
   describeSend(sent, mode, shape, sizeof shape);
   // Only a login reply ends this wait (task p1.10-47, awaitLoginReply above): a late reply to
   // something else is dropped and the wait goes on, so what comes back here is a login reply or
   // the silence that is all a login can be refused with.
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, what, login)) {
+  const bool answered = awaitLoginReply(job, ctx, what, login);
+  // **What the air heard of this login and of the way back before it** (task p1.34-99), now that
+  // the wait that is their window has ended. It appends the relay's own word to `shape`, so both
+  // lines below carry it.
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), answered, shape, sizeof shape);
+  noteWayBackAir(ctx);
+  if (!answered) {
     // Stock firmware answers a login it will not take with **silence** (`handleLoginReq`
     // returns 0): a key its ACL does not hold on a blank login, a password that is neither of
     // its two on a password login. It cannot be told from a repeater that is off the air.
@@ -494,7 +600,7 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     return LoginResult::NoReply;
   }
   // How the reply came home, beside how the request went out (task p1.21-71).
-  char came[80];
+  char came[160];
   noteReplyRoute(ctx, shape, came, sizeof came);
   flood_.answered();
   if (!ctx.hasRtt) {
@@ -739,14 +845,17 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
     g_log.add("reachability probe (blank login): the packet could not be built");
     return false;
   }
-  char how[48];
+  char how[96];
   describeSend(sent, mode, how, sizeof how);
   // The same rule as every other login of this file (task p1.10-47): a response that is not a
   // login reply is dropped and the wait goes on, so this probe is answered or silent and never
   // *refused* - the word would have made a late reply to something else into evidence about a
   // password, which is the reading task p4.7-95's silence-after-a-reachable-probe stands on.
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, "reachability probe (blank login)", login)) {
+  const bool heard = awaitLoginReply(job, ctx, "reachability probe (blank login)", login);
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), heard, how, sizeof how);
+  noteWayBackAir(ctx);
+  if (!heard) {
     g_log.add("reachability probe (blank login): no reply (%s)", how);
     g_log.add("the blank login was not answered either: nothing is known about the password - the repeater is off "
               "the air, or it has a guest password set and no entry for this exit node's key (task p4.7-95)");
@@ -759,7 +868,7 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
   const uint8_t permissions = login.hasAclPermissions ? login.aclPermissions : login.role();
   ctx.probeAnsweredRole = static_cast<uint8_t>(permissions & kPermRoleMask);
   const char* tier = permissionName(ctx.probeAnsweredRole);
-  char came[80];
+  char came[160];
   noteReplyRoute(ctx, how, came, sizeof came);
   g_log.add("reachability probe (blank login): answered at %s%s (%s)", tier, login.legacy ? " (a legacy reply)" : "",
             came);
@@ -852,7 +961,7 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
     // TXT_MSG that carries no tag at all, and the timestamp it drew is the repeater's replay
     // mark and never a response's four bytes.
     if (!text) ctx.rememberTag(tag);
-    char shape[48];
+    char shape[96];
     describeSend(sent, mode, shape, sizeof shape);
     // A console reply belongs to its line (task p1.10-49, awaitCliReply below): a text that does
     // not carry the prefix this attempt went out with is a late reply to another line, dropped
@@ -860,8 +969,13 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
     // prefix taken off.
     const bool answered =
         text ? awaitCliReply(job, what, attempt) : mesh_->awaitReply(tag, requestWaitMs(job), pump_);
+    // **What the air heard of this send and of the way back before it** (task p1.34-99): the wait
+    // that has just ended is this send's window, and the way back's is the five seconds of
+    // `kWayBackRelayWindowMs`.
+    noteAir(ctx, IMesh::AirSend::Command, requestWaitMs(job), answered, shape, sizeof shape);
+    noteWayBackAir(ctx);
     if (answered) {
-      char came[80];
+      char came[160];
       noteReplyRoute(ctx, shape, came, sizeof came);
       flood_.answered();
       ctx.heardFromTheRepeater = true;  // task p1.33-96, as an answered login is
@@ -1046,7 +1160,7 @@ Outcome JobRunner::openTheConsole(const ClaimedJob& job, Context& ctx) {
     closeRegionLoad(job, ctx, "the claim says one may be open");
   }
   // Nothing is said here: the line that ends a load is what found this console gone, and its own
-  // sentence is already in this job's log - which is 1 024 bytes and has a restore to fit in.
+  // sentence is already in this job's log - which is 2 048 bytes and has a restore to fit in.
   if (!ctx.regionLoad.consoleIsGone()) return Outcome::Ok;
   return Outcome::Unreachable;
 }
@@ -1220,7 +1334,7 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
     g_log.add("%s: the packet could not be built", what);
     return false;
   }
-  char how[48];
+  char how[96];
   describeSend(sent, mode, how, sizeof how);
   // The wait every login of this file shares (task p1.10-47), and nowhere does it matter more:
   // the reply this one may have to drop is the very "OK" whose loss it is checking, and a text
@@ -1228,7 +1342,10 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
   // deliberately left where the line put it - this login is the *check* and not the job's own,
   // so a job that fails here still reports the step it failed at (task p1.7-28).
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, what, login)) {
+  const bool heard = awaitLoginReply(job, ctx, what, login);
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), heard, how, sizeof how);
+  noteWayBackAir(ctx);
+  if (!heard) {
     g_log.add("%s: no reply (%s)", what, how);
     return false;
   }
@@ -1865,14 +1982,14 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
     dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Failed;
   }
-  char shape[48];
+  char shape[96];
   describeSend(sent, mode, shape, sizeof shape);
   const uint32_t started = millis();
   if (mesh_->awaitReply(tag, requestWaitMs(job), pump_) && mesh_->hasPath()) {
     flood_.answered();
     ctx.hasRtt = true;
     ctx.rttMs = static_cast<int>(millis() - started);
-    char came[80];
+    char came[160];
     noteReplyRoute(ctx, shape, came, sizeof came);
     g_log.add("path discovery request, the last resort (some firmware never answers it): ok (%s, %lu ms)", came,
               static_cast<unsigned long>(ctx.rttMs));
@@ -3017,6 +3134,26 @@ void JobRunner::runClaimed(int i) {
   const bool hadPath = mesh_->hasPath();
   const int pathCount = mesh_->describePath(g_pathHops, kMaxClaimPathHops);
   for (int h = 0; h < pathCount; h++) g_pathPtrs[h] = g_pathHops[h];
+  // **The way back the last telling of this job named** (task p1.34-99), as the hops the result's
+  // `pathHome` carries. They are written into the scratch the way home's own hops were written
+  // into by `learned()` - that handler has serialised its result into `g_data` long before this
+  // line, so the buffer is free, which is what a scratch buffer is for. Read from `ctx`, not from
+  // the mesh: what a repeater holds is what was **told** to it, and the mesh's own way home may be
+  // one this board refused to tell (D-33) or one no job of this board ever sent.
+  int homeCount = 0;
+  if (ctx.hasWayBackTold) {
+    const int size = (ctx.wayBackToldLen >> 6) + 1;
+    homeCount = ctx.wayBackToldLen & 63;
+    if (homeCount > kMaxClaimPathHops) homeCount = kMaxClaimPathHops;
+    for (int h = 0; h < homeCount; h++) {
+      toHexLower(&ctx.wayBackToldPath[static_cast<size_t>(h) * size], static_cast<size_t>(size), g_homeHops[h]);
+      g_homePtrs[h] = g_homeHops[h];
+    }
+  }
+  // **And the relay of a way back nothing was sent after** (task p1.34-99): a job whose last
+  // packet was the way back itself, and one whose send after it could not even be built. The
+  // window is the same five seconds, measured by the mesh from the moment the packet went.
+  noteWayBackAir(ctx);
   mesh_->endJob();
 
   char clientId[48];
@@ -3071,6 +3208,20 @@ void JobRunner::runClaimed(int i) {
   // every job the server did not mark - so an exit node of this build against a server without
   // meshmaster.dk's task 296 writes no such member, because no claim ever says the word.
   report.login = !ctx.noLogin ? nullptr : ctx.silenceLoginMade ? kJobLoginAfterSilence : kJobLoginNone;
+  // **Which way back this job told, and where its hops came from** (task p1.34-99;
+  // meshmaster.dk's task p4.65-297), last but one. `pathUsed` above is the way **out** and this is
+  // the way **home**, in the order travelled and never reversed; the two members go together or
+  // not at all, and both are the **last** telling of the job, which is the one the repeater holds.
+  // Absent from every job that told no way back - a job whose sends all flooded, a job of a mesh
+  // that tells none - which is what every result of an exit node before task p1.21-71 is.
+  report.hasPathHome = ctx.hasWayBackTold;
+  report.pathHome = g_homePtrs;
+  report.pathHomeCount = homeCount;
+  report.pathHomeFrom = ctx.hasWayBackTold ? wayHomeName(ctx.wayBackToldFrom) : nullptr;
+  // **And what the first hop was heard doing with this job's own packets**, last of all (task
+  // p1.34-99). Evidence and nothing else: no outcome, no retry and no credential of this job was
+  // decided by it. Absent from a job that sent nothing through a hop.
+  report.air = ctx.air;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
         failedAt == nullptr ? "" : ", failed at the ", failedAt == nullptr ? "" : failedAt);
@@ -3263,6 +3414,14 @@ void JobRunner::describeSend(SendResult sent, FloodMode mode, char* out, size_t 
   // job named and not this board's (task p1.29-86), so the job's log says which one it was.
   const char* scope = namedFloodScope_ != nullptr ? namedFloodScope_ : mesh_->floodScope();
   FloodPolicy::describeSend(sent == SendResult::Direct, mode, scope, out, cap);
+  // **And the hops it went out through** (task p1.34-99). A direct send is carried by the hops of
+  // the path this job holds, `path[0]` first - each takes itself off the front and passes it on
+  // (`src/Mesh.cpp` ~L88-105 at the pin) - and until now the log said only *direct*, of a packet
+  // that may have crossed two repeaters. A pair of no hops has none to name and reads as it
+  // always did; a flood names none either, because nobody knows yet which way it will go.
+  if (sent != SendResult::Direct) return;
+  char hops[kMaxClaimPathHops][8];
+  appendHops(out, cap, " via ", hops, mesh_->describePath(hops, kMaxClaimPathHops));
 }
 
 void JobRunner::describeFlood(char* out, size_t cap) const {
