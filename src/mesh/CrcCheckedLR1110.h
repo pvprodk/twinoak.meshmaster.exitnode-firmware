@@ -38,6 +38,12 @@
 // LR11x0 stops masking the flags with the mask), and the pin moves past it: drop the -include and
 // set RADIO_CLASS back to CustomLR1110.
 
+// Also (MeshCore#4122, for testing): isReceiving() restarts Rx itself when it finds a header error,
+// instead of clearing the flag before getPacketLength()'s standby can see it. See the method below.
+// The 0.7.15 capture from the same observer (42 h) showed #114's interrupt mask alone did not stop
+// the damaged frames: 12 of 14 adverts below -12 dB still failed their signature. This tests the
+// header-error recovery on top of it. Remove with the rest when the pin carries #4122.
+
 #pragma once
 
 #pragma GCC system_header
@@ -47,6 +53,7 @@
 
 #include <RadioLib.h>
 #include <helpers/radiolib/CustomLR1110.h>
+#include <helpers/radiolib/CustomLR1110Wrapper.h>
 
 class CrcCheckedLR1110 : public CustomLR1110 {
 public:
@@ -57,6 +64,36 @@ public:
                                 RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
                                 RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_CRC_ERR) | (1UL << RADIOLIB_IRQ_HEADER_ERR),
                                 0);
+  }
+
+  // MeshCore#4122, ported for testing on the M7. CustomLR1110::isReceiving() clears HEADER_ERR when
+  // it sees it, and CustomLR1110::getPacketLength() only puts the radio in standby after a header
+  // error if that flag is still set - the standby that guards against the Rx buffer being left
+  // shifted. So when the poll gets there first, reset the radio here instead: standby() and restart
+  // Rx. startReceive() clears the IRQ state, so the upstream poll below then sees nothing and resets
+  // its own activity tracking, which is what #4122's version does in the same branch.
+  //
+  // Not virtual upstream (CustomLR1110Wrapper calls it through a CustomLR1110*), which is why the
+  // wrapper below exists.
+  bool isReceiving() {
+    if (getIrqStatus() & RADIOLIB_LR11X0_IRQ_HEADER_ERR) {
+      MESH_DEBUG_PRINTLN("LR1110: header err while polling, restarting rx");
+      clearIrqState(RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED | RADIOLIB_LR11X0_IRQ_SYNC_WORD_HEADER_VALID | RADIOLIB_LR11X0_IRQ_HEADER_ERR);
+      standby();
+      startReceive();
+    }
+    return CustomLR1110::isReceiving();
+  }
+};
+
+// CustomLR1110Wrapper calling CrcCheckedLR1110::isReceiving() rather than CustomLR1110's, selected
+// for [env:thinknode_m7] by WRAPPER_CLASS. Nothing else differs.
+class CrcCheckedLR1110Wrapper : public CustomLR1110Wrapper {
+public:
+  CrcCheckedLR1110Wrapper(CrcCheckedLR1110& radio, mesh::MainBoard& board) : CustomLR1110Wrapper(radio, board) { }
+
+  bool isReceivingPacket() override {
+    return ((CrcCheckedLR1110 *)_radio)->isReceiving();
   }
 };
 
