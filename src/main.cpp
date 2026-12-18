@@ -459,7 +459,7 @@ void watchSlotStacks() {
 }
 
 // What the board measures for the observer's status message (src/observer/Observer.h,
-// BoardStats): the radio's noise floor, the dispatcher's air-time counters in whole seconds,
+// BoardStats): the radio's noise floor and receive errors, the dispatcher's air-time counters in whole seconds,
 // and the battery as MeshCore's board object reads it - both Heltecs measure one on an ADC pin
 // (variants/heltec_v3/HeltecV3Board.h:53, variants/heltec_v4/HeltecV4Board.cpp:43 at the pin), and
 // a board on USB with nothing on that pin reads noise, which is left out below a volt: this
@@ -472,6 +472,11 @@ void fillBoardStats(mm::BoardStats& s) {
   s.noiseFloor = radio_driver.getNoiseFloor();
   s.txAirSecs = static_cast<int>(the_mesh.getTotalAirTime() / 1000);
   s.rxAirSecs = static_cast<int>(the_mesh.getReceiveAirTime() / 1000);
+  // The frames the radio received and dropped since boot (CRC or header error, or a read that
+  // failed), as MeshCore counts them in RadioLibWrapper::recvRaw. Capped where an int ends so a
+  // counter that has wrapped past it is never published as a negative, i.e. left out.
+  const uint32_t recvErrors = radio_driver.getPacketsRecvErrors();
+  s.recvErrors = recvErrors > 0x7FFFFFFFu ? 0x7FFFFFFF : static_cast<int>(recvErrors);
   const uint16_t mv = board.getBattMilliVolts();
   s.batteryMv = mv >= 1000 ? static_cast<int>(mv) : -1;
 }
