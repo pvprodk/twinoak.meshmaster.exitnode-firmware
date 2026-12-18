@@ -1,1 +1,0 @@
-**The observer's status now reports its radio's receive errors.** `recv_errors` in the MQTT status message counts the frames the radio received and dropped since boot - CRC and header errors among them - so a board on a roof can be watched for damaged packets without a USB cable.
