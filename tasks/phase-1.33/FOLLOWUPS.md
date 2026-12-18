@@ -29,3 +29,34 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   against `master` is **still owed** here, as it is for the log's three of pile 1.31 - and then
   the same sync, the tests pointed at `tests/fixtures/contracts/`, and the four here deleted.
   One sync brings all of them.
+
+## Review of 96 and 97 (18 December, from the reports; the code was not read)
+
+Both merged (#120, #121), every acceptance box ticked, no deviation of substance. Neither
+has met a board. **The comparison the item above still owed is done:** on 18 December the
+access list's four fixtures and the region load's four that meshmaster.dk also holds are
+byte for byte that repository's `master` (`c76e5a8`). The sync is all that is left.
+
+- [ ] **[next] A console line of a `none` job carries no reflected prefix** (97). The
+  prefix is chosen from the repeater's firmware level, which comes off a login reply, and
+  there is none. So for a pair at admin a late reply can be taken for the answer to a later
+  line. The server has the repeater's firmware and could say it in the claim, or this board
+  could keep the level from the day's login beside the way back. Tagged next in
+  meshmaster.dk's pile 4.64 as well.
+- [ ] **[Thomas] Eight rows of ways back** (97, 737 bytes): a ninth pair replaces the
+  oldest, which costs one packet when that pair comes round again. The report takes eight
+  to be more than one exit node carries. If an exit node of yours carries more than eight
+  pairs, every read on it is two packets and not one, and the table wants widening.
+- [ ] **[Thomas, with a bench] What a console that is gone costs:** three tries are a
+  little over two minutes of a job by the report's arithmetic (96). One reading.
+- [x] **Three lines are exempt from the check after a silence:** `reboot`, `region load`
+  typed at the console, the board's own `setperm` (96). meshmaster.dk's task 294 has the
+  same three. Recorded.
+- [x] **No byte of the closing line's reply is logged** (96): it has no prefix, so a late
+  `password now: …` could be taken for its answer. Recorded.
+- [x] **`ApplyRun::Unreachable` is a new case** for a consumer of the library (96).
+  Recorded.
+- [x] **Timestamps with no login between sends** (97): the lead over the clock is 0 at
+  every budget meshmaster.dk has sent, 1 second at a gap of 0; a restart inside it costs
+  two packets, and the same was true before. No decision owed. Recorded.
+- [x] **A blank login at admin is taken for `acl` 3 or above** (97). Recorded.
