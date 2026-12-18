@@ -407,6 +407,93 @@ TEST(Status, RepeatLeftOutWhenNullAndOfflineIsAString) {
   EXPECT_EQ(std::string::npos, s.find("stats"));
 }
 
+// `recv_errors` is the radio's own count of frames it received and dropped since boot (CRC and
+// header errors among them; RadioLibWrapper::getPacketsRecvErrors at the pin). A known count goes
+// out - a 0 as well, which is a radio that has dropped nothing and not an unknown one - in the
+// observer firmware's place for it, between rx_air_secs and internal_heap
+// (MQTTPayloadBuilder.cpp:82-85); -1 leaves it out and moves nothing else.
+TEST(Status, TheRadiosReceiveErrorsGoOutWhenKnownInTheirPlace) {
+  StatusFields f;
+  f.uptimeSecs = 26817;
+  f.noiseFloor = -113;
+  f.txAirSecs = 201;
+  f.rxAirSecs = 2113;
+  f.internalHeap = 47980;
+  f.heapLargest = 24564;
+  f.mqttSlotsUp = 2;
+  f.mqttSlotsTotal = 2;
+  char out[kStatusMessageCap];
+
+  ASSERT_GT(formatStatus(f, out, sizeof out), 0u);
+  const std::string without(out);
+  EXPECT_EQ(std::string::npos, without.find("recv_errors")) << without;
+
+  f.recvErrors = 288;
+  ASSERT_GT(formatStatus(f, out, sizeof out), 0u);
+  const std::string with(out);
+  EXPECT_NE(std::string::npos,
+            with.find("\"stats\":{\"uptime_secs\":26817,\"noise_floor\":-113,\"tx_air_secs\":201,\"rx_air_secs\":2113,"
+                      "\"recv_errors\":288,\"internal_heap\":47980,\"heap_largest\":24564,\"mqtt_slots_up\":2,"
+                      "\"mqtt_slots_total\":2}"))
+      << with;
+  // The one member is the only difference: everything before and after it is byte for byte the
+  // message a board without the count sends.
+  const std::string member = "\"recv_errors\":288,";
+  const size_t at = with.find(member);
+  ASSERT_NE(std::string::npos, at);
+  EXPECT_EQ(without, with.substr(0, at) + with.substr(at + member.size()));
+
+  f.recvErrors = 0;
+  ASSERT_GT(formatStatus(f, out, sizeof out), 0u);
+  EXPECT_NE(std::string::npos, std::string(out).find("\"rx_air_secs\":2113,\"recv_errors\":0,\"internal_heap\""))
+      << out;
+
+  // A board with nothing else to say still publishes `stats` for the count alone.
+  StatusFields only;
+  only.recvErrors = 7;
+  ASSERT_GT(formatStatus(only, out, sizeof out), 0u);
+  EXPECT_NE(std::string::npos, std::string(out).find("\"stats\":{\"recv_errors\":7}")) << out;
+
+  // The largest count an int holds goes out as itself (main.cpp caps the uint32_t there).
+  only.recvErrors = 2147483647;
+  ASSERT_GT(formatStatus(only, out, sizeof out), 0u);
+  EXPECT_NE(std::string::npos, std::string(out).find("\"stats\":{\"recv_errors\":2147483647}")) << out;
+}
+
+// The count is the status message's alone: a packet message is the observer firmware's bytes as
+// it always was (PacketFixture above holds every fixture to them), and none of them names it or
+// grows a `stats`.
+TEST(Packet, ThePacketMessageCarriesNoReceiveErrorCount) {
+  for (const char* name : {"packet-flood-advert", "packet-direct-txt", "packet-transport-direct-trace",
+                           "packet-transport-flood-req", "packet-tx-advert"}) {
+    const auto kv = readFixture(name);
+    ASSERT_FALSE(kv.empty()) << name;
+    const std::vector<uint8_t> raw = fromHex(kv.at("raw"));
+    const std::vector<uint8_t> hash = fromHex(kv.at("hash"));
+    const std::string direction = kv.count("direction") != 0 ? kv.at("direction") : std::string("rx");
+    const float snr = std::stof(kv.at("snr"));
+    PacketFields f;
+    f.direction = direction.c_str();
+    f.origin = kv.at("origin").c_str();
+    f.originId = kv.at("originId").c_str();
+    f.atEpoch = static_cast<uint32_t>(std::stoul(kv.at("epoch")));
+    f.atMicros = static_cast<uint32_t>(std::stoul(kv.at("micros")));
+    f.raw = raw.data();
+    f.rawLen = raw.size();
+    f.hash = hash.data();
+    f.snr = snr;
+    f.rssi = std::stof(kv.at("rssi"));
+    f.score = packetScore(snr, std::stoi(kv.at("sf")), static_cast<int>(raw.size()));
+    char out[kPacketMessageCap];
+    const size_t n = formatPacket(f, out, sizeof out);
+    ASSERT_GT(n, 0u) << name;
+    const std::string text(out, n);
+    EXPECT_EQ(kv.at("expected"), text) << name;
+    EXPECT_EQ(std::string::npos, text.find("recv_errors")) << name;
+    EXPECT_EQ(std::string::npos, text.find("stats")) << name;
+  }
+}
+
 // ---- the topics -----------------------------------------------------------------------------
 
 TEST(Topics, TheDefaultLayoutNeedsAUsableCodeAndADevice) {
@@ -1350,6 +1437,34 @@ TEST(Rails, TheObserverSaysOneOfTwoWaitingForHeapAndCarriesTheTwoCounters) {
   EXPECT_NE(std::string::npos, text.find("\"observerErrors\""));
   EXPECT_NE(std::string::npos, text.find("link_.heapYields()"));
   EXPECT_NE(std::string::npos, text.find("link_.transportErrors()"));
+}
+
+// **The board's end of `recv_errors`** (src/main.cpp and src/observer/Observer.cpp, which no host
+// build compiles): the count is MeshCore's own, read from the radio, capped where an int ends, and
+// handed to the status message and to nothing else - the packet path does not name it.
+TEST(Rails, TheStatusCarriesTheRadiosReceiveErrorsAndThePacketPathDoesNot) {
+  auto read = [](const char* rel) {
+    std::ifstream in(fs::path(PROJECT_DIR) / rel, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  const std::string mainCpp = read("src/main.cpp");
+  const std::string observerCpp = read("src/observer/Observer.cpp");
+  ASSERT_FALSE(mainCpp.empty());
+  ASSERT_FALSE(observerCpp.empty());
+
+  EXPECT_NE(std::string::npos, mainCpp.find("radio_driver.getPacketsRecvErrors()"));
+  EXPECT_NE(std::string::npos, mainCpp.find("s.recvErrors = recvErrors > 0x7FFFFFFFu ? 0x7FFFFFFF"));
+
+  const size_t status = observerCpp.find("size_t Observer::formatStatus(");
+  ASSERT_NE(std::string::npos, status);
+  const size_t statusEnd = observerCpp.find("\n}\n", status);
+  ASSERT_NE(std::string::npos, statusEnd);
+  const size_t copy = observerCpp.find("f.recvErrors = s.recvErrors;");
+  EXPECT_TRUE(copy != std::string::npos && copy > status && copy < statusEnd)
+      << "the count is copied into the status fields, inside formatStatus";
+  int mentions = 0;
+  for (size_t at = observerCpp.find("recvErrors"); at != std::string::npos; at = observerCpp.find("recvErrors", at + 1)) mentions++;
+  EXPECT_EQ(2, mentions) << "and Observer.cpp names it nowhere else - not on the way to a packet message";
 }
 
 // PlatformIO's googletest integration links no gtest_main, so every test file brings its own.

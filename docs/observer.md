@@ -320,7 +320,9 @@ one, built the same way:
 
 The status message, which MeshView showed with *—* for battery, noise floor and
 TX/RX, now carries `noise_floor` from the radio, `tx_air_secs` and `rx_air_secs`
-from the dispatcher's air-time counters, and `battery_mv` from the board's ADC
+from the dispatcher's air-time counters, `recv_errors` — the frames the radio
+received and dropped since boot, CRC and header errors among them, as MeshCore
+counts them — and `battery_mv` from the board's ADC
 when it reads a volt or more (a board on USB with nothing on that pin reads
 noise, which is left out). `noise_floor` is left out for the moment after an AGC
 reset while the radio is sampling the floor again, because what MeshCore answers
