@@ -1,0 +1,1 @@
+**ThinkNode M7: the radio restarts receiving when it finds a header error.** A test of MeshCore#4122 on the M7: when the LR1110 reports a damaged LoRa header while the firmware polls it, the radio is reset to standby and receive is restarted, instead of the error being cleared before the existing recovery sees it. Other boards are unchanged.
