@@ -50,8 +50,11 @@ and are byte for byte that repository's `master`.
   through one hop, with `log.level debug`: the line *the first hop was heard relaying*.
   If it never comes while MeshView shows the relay, `relayHeard` is always 0 and wants a
   task.
-- [ ] **[Thomas, with a V3] The heap after it:** `status` and `jobs` on a board that has
-  been up a while, the least ever free against the observer's gate.
+- [x] **[Thomas, with a V3] The heap after it:** `status` and `jobs` on a board that has
+  been up a while, the least ever free against the observer's gate. **Read on Risskov,
+  19 December, 91 minutes up on 0.7.17:** 56 668 free at rest, least ever 22 368 against
+  the floor of 16 384, both slots held. The figures are in pile 1.32's follow-ups. The
+  log's 2 048 bytes fit; whether they stay is the item above.
 - [x] **Who chooses the width of a flooded reply's hashes: the request** (98, six sites in
   `MyMesh.cpp` at the pin). This firmware floods at two bytes, so the way home it learns
   is always two bytes wide, and the 1-byte branch is defence only. Recorded.

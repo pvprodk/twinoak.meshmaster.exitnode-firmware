@@ -60,3 +60,28 @@ byte for byte that repository's `master` (`c76e5a8`). The sync is all that is le
   every budget meshmaster.dk has sent, 1 second at a gap of 0; a restart inside it costs
   two packets, and the same was true before. No decision owed. Recorded.
 - [x] **A blank login at admin is taken for `acl` 3 or above** (97). Recorded.
+
+## Found in production, 19 December: three silences are read as a region load
+
+Read on meshmaster.dk and in this repository's code; nothing was run on a board. The whole
+reading is the project document `claude/acl-deep-dive.md`.
+
+- [ ] **[next] The check after a silence (96, `readAsARegion`,
+  `lib/agent-core/src/JobRunner.cpp` ~L1168) calls a lossy path a region load.** After a
+  console line that goes unanswered in a job the repeater has answered once, the line that
+  ends a region load goes out up to three times, and three silences are
+  `regionLoad.state: unanswered`: nothing more is sent, the restore included, and
+  meshmaster.dk marks the repeater. TwinOak Brædstrup through Kibæk answers about one
+  exchange in seven (584 blank logins, 88 answered, 17 to 19 December), so three silences
+  are 64 in 100 there, and 34 in 100 on Nr Snede's path. Jobs 87187 and 87188 of 19
+  December did it minutes after job 87186 had `OK` to `set name` from the same console.
+  The review of 96 did not ask what a path that loses packets makes of it.
+- [ ] **[next] A marked repeater's job dies before its command** (`openTheConsole`
+  ~L1157): the claim's `closeRegionLoad`, three closing lines unanswered, and the job ends
+  unreachable with its own line never sent. On a path like Brædstrup's that is two jobs
+  in three. A line read as a region name does no harm (no indent, so the loader skips
+  it), so the command can go out after one closing line whatever came back.
+- [ ] **[next] What the three tries cost:** each is a packet out and, when it arrives, one
+  back, over every hop of the path, after every unanswered console line. For a pile:
+  `unanswered` means *not known* and marks nothing; the check after a silence goes, or is
+  one try; the server's half is in pile 4.64's follow-ups there.

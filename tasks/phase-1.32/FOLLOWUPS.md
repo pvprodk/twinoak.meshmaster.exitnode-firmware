@@ -2,7 +2,7 @@
 
 Items for a later task of this phase are tagged with it. Only the reviewer ticks an item.
 
-- [ ] **[Thomas, with Risskov] The paste after the release:** `status` and `get mqtt.status`
+- [x] **[Thomas, with Risskov] The paste after the release:** `status` and `get mqtt.status`
   a quarter of an hour after a start, both slots up.
 - [ ] **[Thomas] Meanwhile, if Risskov keeps dropping:** one broker in place of two (the
   second slot's preset to `none` on its Settings tab), or its working interval from 10
@@ -45,7 +45,7 @@ Merged as #107 after 76 minutes. 1 158 cases green, three boards built.
 - **Left behind:** `tools/check-ram.py` and `tools/ram-figures.json` (a step of every
   board's CI job), the `boot` line of `status` with six marks, `docs/observer.md` with
   the release each figure was measured on.
-- [ ] **[Thomas, with Risskov] The `boot` line.** No session can print it. `settings` near
+- [x] **[Thomas, with Risskov] The `boot` line.** No session can print it. `settings` near
   104 000 says the arithmetic holds; the steps after it say what WiFi, the kept
   connection and each slot take today.
 - [ ] **[later] The WiFi task's stack** is the one row of the report's table with no
@@ -80,7 +80,7 @@ Merged as #108 after 123 minutes, nine commits. 1 168 cases green.
   posted and taken (its data is in the body's tail); an update fetched over WiFi and how
   fast (four TX buffers; `CONFIG_ESP32_WIFI_STATIC_TX_BUFFER_NUM` is the line to put back);
   a result kept while the server is away (the arena holds one large result, not two).
-- [ ] **[Thomas, with Risskov] About 73 000 free** a quarter of an hour after a start with
+- [x] **[Thomas, with Risskov] About 73 000 free** a quarter of an hour after a start with
   both slots up is what the arithmetic says, against 39 896.
 
 ## Review of 94 (17 December, from the report; `heapAllows` and the turn's two flags were read)
@@ -169,3 +169,33 @@ Thomas's paste, for setting 0.7.14's against. His position and network name are 
   from. Nothing of it is the board's fault, and it got through.
 - Beside it in the same log: `TwinOak Base` answered a login with a clock 201 478 s ahead
   of this board's (2 days 8 hours).
+
+## Read on Risskov, 19 December (0.7.17, a Heltec V3; pasted by Thomas)
+
+Two pastes of `status` and `get mqtt.status`: two and a half minutes after a start, and 91
+minutes after it. Three items above are ticked on them.
+
+- [x] **At rest with both slots up: 56 668 free, the largest block 45 044,** the same at 91
+  minutes as at two and a half. On 0.7.13 the board had 38 to 40 kB free and a largest
+  block of 24 600. **Not the 73 000 the arithmetic said:** some 9 700 of the difference is
+  static RAM added since (the console, the followed log, the table of ways back, the
+  job's log), about 6 000 is not accounted for. Recorded.
+- [x] **The `boot` line** (free / largest block): settings 160 784 / 139 252, mesh 154 064 /
+  139 252, wifi 102 060 / 94 196, uplink 75 880 / 57 332, slot 1 56 668 / 45 044, slot 2
+  55 216 / 45 044. `settings` is not *near 104 000*: that figure was the old layout's.
+  Recorded.
+- [x] **A slot's handshake takes 44 704 and 46 344,** not the 36 to 39 kB reckoned, so the
+  gate asks for 62 728 free to open a slot. With one slot down the board has about 76 kB:
+  some 13 kB to spare, which is what a V3 has left for anything new. Recorded.
+- [x] **Turns and slots at 91 minutes:** 2 calls waited, the longest 2 145 ms, none went
+  anyway, no slot held back; each slot connected once and gave way 0 times; the uplink one
+  handshake for 169 calls, no memory failure, a call's dip 6 228. Recorded.
+- [ ] **[open] The least ever free went from 23 988 to 22 368 between the two pastes** with
+  no handshake in between (each slot and the uplink still at their first). Something
+  takes the heap some 34 kB under its rest for a moment and no line of `status` says
+  what. It is 6 kB over the floor of 16 384. To watch in the paste after a day.
+- [ ] **[Thomas, with Risskov, after a day]** the same two commands once more: whether the
+  largest block still stands at 45 044 (it is what a firmware download's TLS records have
+  to fit in, and 0.7.13 lost it), and how far the least ever free has gone.
+- [x] **Stacks:** the loop task's least free 9 040 of 16 384 (10 416 at two and a half
+  minutes), slot 1's task 1 700 of 6 144 as on 0.7.13, slot 2's 3 028. Recorded.
