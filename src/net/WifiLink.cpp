@@ -13,6 +13,21 @@
 
 #include "Hostname.h"
 
+// **The Arduino core's own network layer, which the WiFi driver used to drag in** (task
+// p1.35-100). `tcpipInit()` makes `esp_netif_init()`'s lwIP thread and then, in
+// `_start_network_event_task()` (WiFiGeneric.cpp L554-583 at the pinned core 2.0.17), the core's
+// `_arduino_event_group`, its 32-entry `_arduino_event_queue` and its 4 kB `arduino_events` task.
+// It is reached from exactly two places in the whole core - `wifiLowLevelInit()` (L661), which is
+// the WiFi driver, and the core's own `ETHClass::begin()` (Ethernet/src/ETH.cpp L237 and L379),
+// which this firmware does not use: the CH390 library calls `esp_netif_init()` and
+// `esp_event_loop_create_default()` itself (ESP32_CH390.cpp L426-431) and makes none of the three.
+//
+// The core declares it in no header; `ETH.cpp` L46 declares it beside its own two calls, and this
+// is the same declaration with the return type the definition actually has (WiFiGeneric.cpp L615).
+// A free function's return type is not part of its mangled name, so both resolve to the one
+// symbol.
+extern bool tcpipInit();
+
 namespace mm {
 
 namespace {
@@ -54,6 +69,26 @@ void WifiLink::begin(SettingsStore& settings) {
   // static with `esp_wifi_set_ps` on **every** ARDUINO_EVENT_WIFI_STA_START (L1046). So a station
   // started again after a `stopDriver()` comes up with sleep off too, and this line stays here.
   WiFi.setSleep(false);
+  // **The core's network layer, on every board and whether the driver starts or not** (task
+  // p1.35-100), and this line is deliberately outside the `if (wanted_)` under it. Until task
+  // p1.31-91 the `WiFi.mode(WIFI_STA)` below ran unconditionally and reached `tcpipInit()`
+  // through `wifiLowLevelInit()`; after it, a board whose cable carries from boot never set a
+  // mode, so the core's `_arduino_event_group` was never made - and
+  // `wifi_dns_found_callback()` (WiFiGeneric.cpp L1551-1557) sets a bit on that group with no
+  // null check, where the four accessors beside it (L907-938) all have one. So the first name the
+  // uplink's `WiFiClientSecure` looked up through `WiFi.hostByName()` panicked the board in
+  // `xEventGroupSetBits`, seconds after boot, and the trial rolled 0.7.16 back on the one
+  // ThinkNode M7 on PoE there is. Calling it here puts the boot back to what 0.7.15's was with
+  // the WiFi driver alone left out: the call is idempotent (`static bool initialized`,
+  // WiFiGeneric.cpp L616) and `WiFi.mode(WIFI_STA)` below reaches it again on a board that does
+  // start the driver, so a Heltec's sequence of WiFi calls is unchanged.
+  //
+  // It answers false only when `esp_netif_init()` or one of those three allocations failed, which
+  // is a board with no network at all on either link - and on a board nobody can reach with a
+  // cable the only way that is ever known is a line like this one in the log ring.
+  if (!tcpipInit()) {
+    LOG_W("wifi: the core's network layer would not start; no name can be looked up on either link");
+  }
   // The driver itself (task p1.31-91). On a board with one network port `wanted_` is true for
   // ever and the station comes up here exactly as it always did. On a board with a cable
   // src/main.cpp has called `stop()` before this, so `wanted_` is false and **nothing is

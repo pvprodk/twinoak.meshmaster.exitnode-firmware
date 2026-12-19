@@ -18,6 +18,14 @@
 // port is unchanged: its driver comes up in `begin()` and nothing ever stops it. `wifi` still
 // scans on either: the command borrows the driver for the scan and gives it back.
 //
+// **What the driver must not take with it is the core's own network layer** (task p1.35-100).
+// `begin()` calls `tcpipInit()` outside that `if (wanted_)`, because the Arduino core makes its
+// `_arduino_event_group` nowhere else and `WiFi.hostByName()` - which every `WiFiClientSecure`
+// connection to a name goes through - sets a bit on that group from a callback that does not
+// check it for null. Without the call a board whose cable carries from boot panics at the first
+// server call; with it, such a board's boot is what 0.7.15's was with the driver alone left out.
+// test/test_network_events is the rail that keeps the call where it is.
+//
 // The passphrase is read from NVS into a stack buffer for the one call that needs it and wiped
 // after; the driver's own habit of persisting credentials in its NVS namespace is turned off
 // (WiFi.persistent(false)), so the one copy on flash is the settings store's. `status` shows the
