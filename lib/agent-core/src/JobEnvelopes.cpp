@@ -26,6 +26,20 @@ void copyText(const char* from, char* to, size_t cap) {
   std::snprintf(to, cap, "%s", from);
 }
 
+// Two public keys as hex, compared case-folded and whole (task p1.36-102): the claim writes a key
+// in whichever case the server holds it and this board's own is written once at start-up, so a
+// comparison that is not folded would read *somebody else's key* off the same bytes.
+bool sameKeyHex(const char* a, const char* b) {
+  if (a == nullptr || b == nullptr || a[0] == '\0' || b[0] == '\0') return false;
+  size_t i = 0;
+  for (; a[i] != '\0' && b[i] != '\0'; i++) {
+    const char x = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] - 'A' + 'a') : a[i];
+    const char y = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] - 'A' + 'a') : b[i];
+    if (x != y) return false;
+  }
+  return a[i] == '\0' && b[i] == '\0';
+}
+
 }  // namespace
 
 const char* const kJobTypes[kJobTypeCount] = {"status",       "telemetry", "neighbours", "config.read",    "config.apply",
@@ -163,20 +177,27 @@ uint8_t levelNeededOnTheEntry(const char* type) {
   }
   if (std::strcmp(type, "config.read") == 0 || std::strcmp(type, "config.apply") == 0 ||
       std::strcmp(type, "cli") == 0 || std::strcmp(type, "advert.request") == 0 ||
-      std::strcmp(type, "reboot") == 0) {
+      std::strcmp(type, "reboot") == 0 || std::strcmp(type, "clock.sync") == 0 ||
+      std::strcmp(type, "acl.set") == 0) {
     return kPermAdmin;
   }
   return 0;
 }
 
-bool entryMeetsTheNeed(const ClaimedJob& job) {
+bool entryMeetsTheNeed(const ClaimedJob& job, const char* ownKeyHex) {
   if (!job.loginNone) return false;
   const uint8_t needed = levelNeededOnTheEntry(job.type);
   if (needed == 0) return false;
   if (!job.hasAclLevel) return false;
   // The level as the claim wrote it, compared as a number and not masked: a value above admin is
   // not a role to fold back into one, and 0 - *this key should hold nothing* - meets nothing.
-  return job.aclLevel >= static_cast<int>(needed);
+  if (job.aclLevel < static_cast<int>(needed)) return false;
+  // **The one form of `acl.set` that may be run with no login** (task p1.36-102): the removal of
+  // this exit node's own key, which is the revoke. Anything else is somebody else's entry, or our
+  // own at a level that leaves the line unconfirmable without a blank login.
+  if (std::strcmp(job.type, "acl.set") != 0) return true;
+  if (!job.hasAclSet || job.aclSetLevel != 0) return false;
+  return sameKeyHex(job.aclSetKey, ownKeyHex);
 }
 
 bool sharesLogin(const ClaimedJob& a, const ClaimedJob& b) {

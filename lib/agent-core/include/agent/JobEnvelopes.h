@@ -266,14 +266,21 @@ bool guestIsEnough(const char* type, CredentialClass credentialClass, uint8_t gr
 //                                           them, so read-only - the lowest an entry can be
 //                                           granted at - is the whole bar
 //   `config.read`, `config.apply`, `cli`,   **admin**: every one of them is a console line, and
-//   `advert.request`, `reboot`              `onPeerDataRecv` drops a text message from anybody
-//                                           below admin without a word
-//   everything else                         **0**: a `clock.sync` reads the repeater's clock
-//                                           *from* its login reply, a `discover` and a
-//                                           `route.flood` **are** a login, an `acl.set` and a
-//                                           `password.set` change what the login is made with, a
-//                                           `trace` never had one - and a type this firmware does
-//                                           not know is 0 too
+//   `advert.request`, `reboot`,             `onPeerDataRecv` drops a text message from anybody
+//   `clock.sync`, `acl.set`                 below admin without a word
+//   everything else                         **0**: a `discover` and a `route.flood` **are** a
+//                                           login, a `password.set` changes what the login is
+//                                           made with, a `trace` never had one - and a type this
+//                                           firmware does not know is 0 too
+//
+// **`clock.sync` and `acl.set` joined the second row in task p1.36-102** (meshmaster.dk's task
+// p4.66-301). A `clock.sync` is the console line `time <secs>` and nothing else: task p1.33-97
+// held it back because the repeater's clock used to be read off a login reply, and a job that
+// makes none now reads it off its **first console reply** instead (`JobRunner`'s
+// `noteRepeaterClock`), so the login it was kept for buys nothing. An `acl.set` is `setperm`, a
+// console line too - but only the one form of it that takes **this exit node's own key off** may
+// be run with no login, which is the level clause `entryMeetsTheNeed` adds below. `password.set`
+// changes the very secret a login is made with and stays where it was.
 uint8_t levelNeededOnTheEntry(const char* type);
 
 // **Whether this claim may be run with no login at all**: it says `login: none` and the level it
@@ -282,7 +289,15 @@ uint8_t levelNeededOnTheEntry(const char* type);
 // a type that is never sent without a login, for a claim that carries no level, and for a level
 // below the need; the last of those ends the job `unauthorized` with nothing sent, because the
 // server said a word this pair cannot keep.
-bool entryMeetsTheNeed(const ClaimedJob& job);
+//
+// **And for an `acl.set` that is not the removal of this exit node's own key** (task p1.36-102).
+// `setperm` is a console line and the type needs admin for one, but only one form of it may be
+// sent with no login: `setperm <our own key> 0`, which the server claims `none` for a revoke.
+// Any other key is somebody else's grant or revoke, and our own key at any level **but** 0 is the
+// one line that cannot be asked twice (task p1.10-48) - both log in as they always did, whatever
+// a claim says. `ownKeyHex` is this board's own public key; a caller that passes none cannot
+// judge that clause and every `acl.set` is refused the word, which is where it was.
+bool entryMeetsTheNeed(const ClaimedJob& job, const char* ownKeyHex = nullptr);
 
 // Whether the lease this job was claimed under has run out (task 06). A claim's jobs are run one
 // at a time and a job is minutes of airtime, so a server that went away under a claim - or a
@@ -486,8 +501,14 @@ struct JobReport {
 
 // The two words `JobReport::login` may carry, and the one a claim's `login` may (the server's
 // `JobLogins`). Static strings, so a report can carry one without a buffer of its own.
-extern const char kJobLoginNone[];          // no login was made at all: the first packet went out
-extern const char kJobLoginAfterSilence[];  // that packet went unanswered, so one blank login followed
+extern const char kJobLoginNone[];  // no login was made at all: the first packet went out
+// **What an older agent sends** (task p1.36-102). Until that task a packet of a `none` job that
+// went unanswered earned one blank login to learn why, and the word said so. On a path that
+// answers one exchange in seven that login was another packet to be lost, and a login that is not
+// answered says nothing, so it is not made any more and this firmware never writes this word. It
+// stays because the server still reads it from an agent built before the task, and because the
+// waiting fixture `JobResultReportLoginAfterSilence.json` is its bytes.
+extern const char kJobLoginAfterSilence[];
 
 // The two words `JobReport::failedAt` may carry (the server's `JobFailedAt`). Static strings, so
 // a report can carry one without a buffer of its own.

@@ -1644,16 +1644,19 @@ TEST(AccessList, TheMemberIsTheLastOfTheHeartbeat) {
 
 // The level each type needs on the repeater's own access list, which is the server's
 // `AccessListJobs.LevelNeeded` read off `MyMesh` at the pin: the three reads need any entry, the
-// five console lines need admin, and the six that are never sent without a login need nothing
-// because they are never asked.
+// console lines need admin, and the four that are never sent without a login need nothing because
+// they are never asked. `clock.sync` and `acl.set` joined the console lines in task p1.36-102:
+// each of them **is** a console line, and a job that makes no login now reads the repeater's clock
+// off its first console reply rather than off a login's answer.
 TEST(AccessList, TheLevelEachTypeNeedsIsTheServersTable) {
   for (const char* type : {"status", "telemetry", "neighbours"}) {
     EXPECT_EQ(mm::kPermReadOnly, mm::levelNeededOnTheEntry(type)) << type;
   }
-  for (const char* type : {"config.read", "config.apply", "cli", "advert.request", "reboot"}) {
+  for (const char* type :
+       {"config.read", "config.apply", "cli", "advert.request", "reboot", "clock.sync", "acl.set"}) {
     EXPECT_EQ(mm::kPermAdmin, mm::levelNeededOnTheEntry(type)) << type;
   }
-  for (const char* type : {"acl.set", "password.set", "clock.sync", "discover", "route.flood", "trace"}) {
+  for (const char* type : {"password.set", "discover", "route.flood", "trace"}) {
     EXPECT_EQ(0u, mm::levelNeededOnTheEntry(type)) << type;
   }
   EXPECT_EQ(0u, mm::levelNeededOnTheEntry("a.type.nobody.has"));
@@ -1671,6 +1674,7 @@ TEST(AccessList, TheClaimsWordIsReadAndTheLevelBesideItIsWeighed) {
     job.aclLevel = level;
     return job;
   };
+  const std::string own(64, 'a');
 
   // A claim that said nothing is every claim before this task.
   EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", nullptr, true, 3)));
@@ -1687,8 +1691,35 @@ TEST(AccessList, TheClaimsWordIsReadAndTheLevelBesideItIsWeighed) {
   EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", "none", true, 0)));
   EXPECT_FALSE(mm::entryMeetsTheNeed(claim("status", "none", false, 3)));
   // A type that is never sent without a login, whatever the claim says.
-  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("acl.set", "none", true, 3)));
-  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("clock.sync", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("password.set", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("discover", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("route.flood", "none", true, 3)));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("trace", "none", true, 3)));
+
+  // **`clock.sync` is a console line and may be claimed with the word** (task p1.36-102), at admin
+  // and at nothing below it.
+  EXPECT_TRUE(mm::entryMeetsTheNeed(claim("clock.sync", "none", true, 3), own.c_str()));
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("clock.sync", "none", true, 2), own.c_str()));
+
+  // **And an `acl.set`, but only the removal of this exit node's own key.** The payload is part of
+  // the question here and nowhere else: any other key is somebody else's grant or revoke, and our
+  // own at a level above 0 is the one line that cannot be asked twice.
+  const auto aclSet = [&claim](const char* key, int level) {
+    mm::ClaimedJob job = claim("acl.set", "none", true, 3);
+    job.hasAclSet = true;
+    std::snprintf(job.aclSetKey, sizeof job.aclSetKey, "%s", key);
+    job.aclSetLevel = level;
+    return job;
+  };
+  EXPECT_TRUE(mm::entryMeetsTheNeed(aclSet(own.c_str(), 0), own.c_str()));
+  EXPECT_TRUE(mm::entryMeetsTheNeed(aclSet(std::string(64, 'A').c_str(), 0), own.c_str()))
+      << "the key is hex and the comparison is case-folded";
+  EXPECT_FALSE(mm::entryMeetsTheNeed(aclSet(own.c_str(), 1), own.c_str())) << "our own key, raised rather than removed";
+  EXPECT_FALSE(mm::entryMeetsTheNeed(aclSet(std::string(64, 'b').c_str(), 0), own.c_str())) << "somebody else's key";
+  EXPECT_FALSE(mm::entryMeetsTheNeed(claim("acl.set", "none", true, 3), own.c_str())) << "no payload at all";
+  // A caller that knows no key of its own cannot judge that clause, and every `acl.set` is refused
+  // the word - which is where it was before this task.
+  EXPECT_FALSE(mm::entryMeetsTheNeed(aclSet(own.c_str(), 0)));
 }
 
 // The result's member, last of all and after `regionLoad`: the two words, and nothing at all for
@@ -1712,7 +1743,9 @@ TEST(AccessList, TheResultsWordIsLastAndAbsentFromAJobThatLoggedIn) {
   ASSERT_GT(n, 0u);
   EXPECT_NE(std::string::npos, std::string(out, n).find(",\"login\":\"none\"}"));
 
-  // After `regionLoad`, which was the last member before this task.
+  // After `regionLoad`, which was the last member before this task. The word here is the one this
+  // firmware stopped writing in task p1.36-102 and the server still reads from an older agent, so
+  // what is pinned is its bytes and its place and no longer a job of this build.
   r.login = mm::kJobLoginAfterSilence;
   r.regionLoad.closed(1, true, 7);
   n = mm::writeJobResult(r, out, sizeof out);

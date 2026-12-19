@@ -92,6 +92,13 @@ struct WayBackTold {
   bool hasPath = false;
   uint8_t pathLen = 0;
   uint8_t path[kWayBackPathCap] = {};
+  // **Jobs to this repeater in a row in which nothing was heard** (task p1.36-102). A repeater
+  // that restarts answers along the path it last wrote to flash and nothing else would tell this
+  // board: the entry is still there, the `out_path` with it, so every send of a job on the entry
+  // goes out direct into a silence this table believes is a path. Three jobs in a row that heard
+  // nothing buy one more telling of the way back - one packet, after three jobs' worth of
+  // evidence - and the count goes back to 0 when it is told or when anything is heard.
+  uint8_t silentJobs = 0;
 
   // The same comparison `RepeaterSession::samePathAs` makes, over the shorter buffer: the hops a
   // packet is addressed to are the bytes, so a path of the same hops at another width is another
@@ -106,9 +113,30 @@ class WayBackStore {
   // repeaters than the session cache does, and the cost of forgetting one is a single packet.
   static constexpr size_t kMaxRemembered = 8;
 
+  // **How many jobs in a row may hear nothing before the way back is told again** (task
+  // p1.36-102). Three: on a path that answers one exchange in seven, two silent jobs in a row are
+  // 73 in 100 and three are 64 in 100, so two would spend a packet on nothing most times it fired
+  // - and three is still cheap against a repeater that really did restart and will answer nothing
+  // at all until it is told where to send.
+  static constexpr uint8_t kSilentJobsBeforeTelling = 3;
+
   // Has this repeater been told **this** path since this exit node started? False for a key the
   // table has never held, for one whose row names another path, and for a null or empty key.
   bool holds(const char* key, const uint8_t* pathBytes, uint8_t pathLen, bool hasPath) const;
+
+  // **Something was heard from this repeater**: the count of silent jobs goes back to 0. Safe for
+  // a key the table does not hold, which is a repeater that is owed a telling anyway.
+  void heard(const char* key);
+
+  // **A job to this repeater heard nothing at all**: the count goes up by one, and stops at the
+  // bound so that it cannot wrap. Only a row this table already holds is counted - a repeater
+  // with no row owes a telling for want of one, and nothing here could make that truer.
+  void nothingHeard(const char* key);
+
+  // Whether those jobs have now added up: the next send to this repeater is told the way back
+  // even though the row says it was told once, because a repeater that restarted says nothing
+  // and a path it has forgotten reads exactly like a path that is there.
+  bool owedAfterSilentJobs(const char* key) const;
 
   // One was told: the row for this key, or a new one - the oldest replaced when every row is
   // taken. A repeater whose path has changed replaces its own row, because its `out_path` is one

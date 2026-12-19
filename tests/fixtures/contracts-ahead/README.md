@@ -73,6 +73,20 @@ as the region load's five are; but a branch is not a contract, so the sync and
 the comparison against `master` are both still owed, exactly as they are for the
 log's three above.
 
+**`JobResultReportLoginAfterSilence.json` is what an *older agent* sends**
+(task p1.36-102). This firmware wrote that word for one pile: a `login: none`
+job whose request went unanswered made a blank login to learn why, and said
+`afterSilence` where that login was answered and the packet went once more. Task
+p1.36-102 took the login off - on a path that carries about one exchange in seven
+a login that is not answered says nothing - and a `none` job now sends the same
+packet again instead, up to three times, and reports `login: none` whatever comes
+of it. The word is still **read**, by meshmaster.dk from an exit node older than
+that task, and `mm::kJobLoginAfterSilence` stays in `agent/JobEnvelopes.h` as the
+word this end reads and never writes. So this file waits here as the shape of an
+older agent's result rather than as an envelope this firmware builds, and the
+comparison it waits for is a comparison of that shape. It is not deleted: the
+server's reader is the contract, and the bytes it must keep accepting are these.
+
 **The way home's two were written on 18 December, from the line, off a branch
 that was being written.** meshmaster.dk's task p4.65-297 was **in the working
 tree** of the clone beside this one while task p1.34-98 ran — `PathInfo.Home`

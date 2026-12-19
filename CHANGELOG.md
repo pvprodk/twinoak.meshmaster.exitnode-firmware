@@ -33,7 +33,73 @@ disagree.
 
 ## v0.7.18
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.18** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.17 did. What did move is one **contract**
+on a field your mesh fills, two free functions that each gained a **defaulted**
+parameter, and a good deal of the air (task p1.36-102; meshmaster.dk's tasks 298
+and 301, which amend the contracts of its 294 and 296). **v0.7.17 answered all
+four questions exactly as 0.7.16 did** — its section says so — so every *where it
+was* below is 0.7.16's and is also what a board in the field is running.
+
+**What your `IMesh` is now asked for, and it is one line.** Set `MeshReply::tag`
+to the **repeater's clock** on a *text* reply. A CLI reply carries that clock in
+its leading four bytes exactly as a login's answer does, and `tag` was unused for
+a text reply — so `mm::parseCliReply` reads it out and the runner fills
+`repeaterClockS` and `agentClockS` of a job that made **no login** from the first
+console reply it gets ([`docs/library.md`](docs/library.md) §3.11). A mesh that
+leaves `tag` at 0 loses nothing it had: the clock is simply absent from such a
+result, as it was before. `AgentMesh` in this repository does it in `takeText`.
+
+**Two free functions gained a defaulted parameter**, so nothing of your tree
+stops compiling and both old calls still mean what they meant:
+
+- `mm::parseCliReply(data, len, text, cap, uint32_t* clock = nullptr)` — the
+  repeater's clock behind a CLI reply, written once the bytes are known to be
+  one. Pass `nullptr` and the function is exactly 0.7.16's.
+- `mm::entryMeetsTheNeed(job, const char* ownKeyHex = nullptr)` — this exit
+  node's own public key in hex. **Call it with the key.** An `acl.set` claimed
+  `login: none` is allowed only where it is the **removal of that key**
+  (`setperm <own key> 0`); with no key passed, every `acl.set` is refused the
+  word, which is 0.7.16's behaviour and the safe default.
+
+**Two readings are new** in `agent/CliReplies.h`: `mm::cliLineMayBeRepeated`, the
+contract's own table of the console lines that running twice leaves the repeater
+as running once does, and `mm::kNoLoginMaxTries` (**3**).
+`mm::cliSilenceIsTheAnswer` is still there and still public — the library now
+asks it of nothing, and it stays because it is a reading of the firmware a
+consumer composing its own console lines needs.
+
+**And the air moved, which is the point.** A job is its own packet, and the same
+packet again on silence:
+
+- a job the server marks `login: none` whose packet goes unanswered sends **the
+  same packet again**, three times at most and each try its own transaction,
+  where 0.7.16 made a **blank login** to learn why and then sent the packet once
+  more. A console line goes three times where `cliLineMayBeRepeated` says it may
+  and **once** where it says it may not. `JobReport::login` is now `"none"` or
+  absent and **`"afterSilence"` is never written** — `mm::kJobLoginAfterSilence`
+  stays as the word this end reads from an *older agent* and never writes. Such a
+  job no longer ends `unauthorized` on a silence: a silence is `unreachable`.
+- a console line that went unanswered is **no longer followed by the line that
+  ends a region load**. 0.7.16 sent it once a job after such a silence, with
+  three lines exempt; that is gone. A claim that says `closeRegionLoad` still
+  sends it up to three times **before** the job's first console line, and now
+  sends **the job's own lines whatever came of it** — where 0.7.16's
+  `regionLoad.state` of `unanswered` stopped the job dead, the ACL restore
+  included. The member's bytes are unchanged (§3.10).
+- `mm::levelNeededOnTheEntry` puts **`clock.sync`** and **`acl.set`** at *admin*
+  where they were *nothing is enough*, so those two types may now be claimed
+  `login: none` — `acl.set` only as the removal of this exit node's own key, per
+  `entryMeetsTheNeed` above. `password.set`, `discover` and `route.flood` are
+  still refused.
+- the way back a `none` job tells is told **when it is owed**, and a third reason
+  is new: three jobs in a row to that repeater in which nothing at all was heard.
+  `sizeof(mm::WayBackTold)` is **92** and `sizeof(mm::WayBackStore)` **745**, one
+  byte a row more than 0.7.16, for that count; anything heard puts it back to
+  zero. A consumer that holds either number in a `static_assert` reads eight
+  bytes more of static RAM.
 
 ## v0.7.17
 

@@ -413,12 +413,19 @@ bool parseAccessList(const uint8_t* data, size_t len, AccessListEntry* out, int 
   return true;
 }
 
-bool parseCliReply(const uint8_t* data, size_t len, char* text, size_t cap) {
+bool parseCliReply(const uint8_t* data, size_t len, char* text, size_t cap, uint32_t* clock) {
   if (text == nullptr || cap == 0) return false;
   text[0] = 0;
+  if (clock != nullptr) *clock = 0;
   if (data == nullptr || len <= 5) return false;
   const uint8_t type = static_cast<uint8_t>(data[4] >> 2);
   if (type != kTxtTypeCliData && type != kTxtTypePlain) return false;
+  // The repeater's own clock, little-endian as every timestamp of this protocol is (task
+  // p1.36-102). Read only once the bytes are known to be a CLI reply this firmware reads.
+  if (clock != nullptr) {
+    *clock = static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
+             (static_cast<uint32_t>(data[2]) << 16) | (static_cast<uint32_t>(data[3]) << 24);
+  }
   size_t n = 0;
   const size_t avail = len - 5;
   while (n < avail && n < kMaxCliReplyLen && n + 1 < cap && data[5 + n] != 0) {

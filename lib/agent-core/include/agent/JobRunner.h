@@ -651,19 +651,21 @@ class JobRunner {
     // ---------------------------------------------- a region load is closed (task p1.33-96)
     //
     // **What the line that ends a region load came to in this job**, which is what the result's
-    // `regionLoad` carries and what `openTheConsole` reads: `has` false while no such line has
-    // gone out, which is every job of a repeater nothing is suspected of. Once it says
-    // `unanswered` this console is gone - every line that repeater hears is read as a region name -
-    // and nothing more is sent to it, the restore line included.
+    // `regionLoad` carries: `has` false while no such line has gone out, which is every job of a
+    // repeater nothing is suspected of.
+    //
+    // **Since task p1.36-102 nothing of the job is withheld for what it says.** `unanswered` used
+    // to mean *this console reads every line as a region name*, and the job sent nothing more to
+    // it; but three unanswered tries on a path that answers one exchange in seven are what that
+    // path sounds like, and a line read as a region name does nothing anyway, because it has no
+    // indent. So a job whose claim asked for the closing line sends its own lines whatever came
+    // of it, and an answer to any of them says the console was open after all.
     RegionLoadReport regionLoad;
     // The claim's own ask, acted on: it is **one** line a job, before the first console line.
     bool closeAsked = false;
-    // The check after an unanswered console line: one a job too, and only where this repeater has
-    // answered something - a repeater nothing has answered is a repeater off the air, and the line
-    // would be three transactions into a silence.
-    bool silenceChecked = false;
-    // Whether a login, a request or a console line of **this job** was answered: what makes a
-    // silence afterwards worth the line that ends a load (meshmaster.dk's task p4.64-294).
+    // Whether a login, a request or a console line of **this job** was answered. What it paces now
+    // is the count of silent jobs in the table of ways back told (task p1.36-102): a job that
+    // heard nothing at all is one of the three that buy one more telling.
     bool heardFromTheRepeater = false;
     // ---------------------------------------- a job on the access list (task p1.33-97)
     //
@@ -672,22 +674,14 @@ class JobRunner {
     // none and sent nothing - the job's own first packet is the first thing on the air. What the
     // result's `login` carries, and what `restoreAcl` reads to know that nothing was raised.
     bool noLogin = false;
-    // The one blank login an unanswered first packet earns, made: once a job, whatever it came
-    // to, because a second would learn the same thing at another transaction's price.
-    bool silenceLoginMade = false;
     // **The tier a login of this job was answered at, for the result's `loggedInAs`**, or
-    // nullptr: a static string from `permissionName`. Two logins write it, and only when they
-    // were answered **below** what the job needed - the blank login at admin of a pair granted at
-    // admin, and the blank login after a silence - because that answer is the evidence that the
-    // entry is gone or demoted. A `none` job that made no login at all carries none, which is
-    // what the server reads as *no login was made* rather than as a login that fell short.
+    // nullptr: a static string from `permissionName`. The blank login at admin of a pair granted
+    // at admin writes it, and only when it was answered **below** what the job needed, because
+    // that answer is the evidence that the entry is gone or demoted. A `none` job makes no login
+    // at all and carries none, which is what the server reads as *no login was made* rather than
+    // as a login that fell short.
     const char* loggedInAs = nullptr;
   };
-
-  // What the blank login after a silence came to (task p1.33-97), which is the contract's own
-  // table: the packet goes out once more, the job is `unauthorized` with the tier, or the
-  // repeater answered nobody and the job is `unreachable`.
-  enum class AfterSilence : uint8_t { Again, Unauthorized, Unreachable };
 
   // The word a result carries for where it failed, or nullptr: the rule above, with success and
   // a job that logs in to nobody (CredentialClass::None - a trace) carrying none.
@@ -769,8 +763,10 @@ class JobRunner {
   bool awaitLoginReply(const ClaimedJob& job, Context& ctx, const char* what, LoginReply& out);
   // **The four bytes a login reply begins with, kept** (meshmaster.dk's task p4.37-210): the
   // repeater's own clock as the reply gave it, and this board's own time read at that moment,
-  // onto the context for the result to carry. Called from `awaitLoginReply` and from nowhere
-  // else, so every answered login of the job contributes and the last of them wins. It refuses
+  // onto the context for the result to carry. Called from `awaitLoginReply`, so every answered
+  // login of the job contributes and the last of them wins - and since task p1.36-102 from
+  // `awaitCliReply` as well, for the **first** console reply of a job that made no login, which
+  // is the only reading such a job has. It refuses
   // two cases, each for want of a number rather than by policy: a job the mesh **answers
   // without the air**, whose login was answered by the door at this end and whose four bytes
   // are no repeater's clock; and a board whose own clock is **not set**, which has nothing to
@@ -792,33 +788,22 @@ class JobRunner {
   // job's own request or line. A `none` claim at a level **below** the need is `unauthorized`
   // here, with nothing sent, because the server said a word this pair cannot keep.
   Outcome ensureSession(const ClaimedJob& job, Context& ctx);
-  // **The blank login a `none` job makes when its first packet went unanswered** (task p1.33-97;
-  // the contract is agent/JobEnvelopes.h's `entryMeetsTheNeed` and EXIT-NODES §7). One login,
-  // once a job, on `readOwnEntryLevel` - this board's own key, no secret at all, no session
-  // stored - with the way back told before it, because a reply the repeater could not address is
-  // one of the things that silence can be. The answer says which:
-  //
-  //   at a level that meets the need   the packet goes out once more, and the result says
-  //                                    `afterSilence`. A line that **changes** something is not
-  //                                    sent twice: `Again` is answered all the same and the
-  //                                    caller sends nothing (`cliLine`'s `retry`, which is
-  //                                    already *this line may be sent twice*)
-  //   below the need                   `unauthorized`, with the tier on `loggedInAs`
-  //   no answer                        `unreachable`, which is what it was before the login
-  AfterSilence loginAfterSilence(const ClaimedJob& job, Context& ctx, const char* what);
-  // Whether this job's silence earns that login at all: a `none` job, the check not made yet, and
-  // **nothing of this job answered so far** - which is the contract's *the first request or line*.
-  // A `config.read` whose twentieth `get` was lost has already been answered nineteen times and
-  // knows its entry is at admin; it spends no transaction asking again. False for every job that
-  // logged in, so nothing of this costs a job of today's shape a packet.
-  bool silenceEarnsALogin(const Context& ctx) const {
-    return ctx.noLogin && !ctx.silenceLoginMade && !ctx.heardFromTheRepeater;
-  }
+  // **Whether this console line may go out again when nothing answers it** (task p1.36-102). For
+  // a job that logs in it is `whenLoggedIn`, which is the caller's own rule and exactly what it
+  // was - the bounded retry of EXIT-NODES §5, or *one send per command*. For a job that logs in
+  // to **nobody** it is `cliLineMayBeRepeated` (agent/CliReplies.h), the contract's table, and
+  // `exchange` then sends it `kNoLoginMaxTries` times: on a path that answers one exchange in
+  // seven the same packet again is the only try worth paying for.
+  bool mayBeSentAgain(const Context& ctx, const char* command, bool whenLoggedIn) const;
   // The sequence's logins on the air: agent/LoginSequence.h's exchange over this runner.
   class LoginOnTheAir;
   friend class LoginOnTheAir;
   // One request, with the bounded retry of EXIT-NODES §5: no reply once is retried once, and on
   // a reused session the retry logs in again first. Silence twice is `unreachable`.
+  //
+  // **A job that logs in to nobody sends it three times instead** (task p1.36-102): there is no
+  // login whose answer could say what a silence was, and a request only asks, so the one packet
+  // worth paying for is the same packet again. Three and not more: `kNoLoginMaxTries`.
   Outcome request(const ClaimedJob& job, Context& ctx, const char* what, uint8_t reqType, const uint8_t* data,
                   uint8_t len);
   // One CLI line, the same way; the reply's text lands in the runner's own buffer. With `retry`
@@ -831,16 +816,21 @@ class JobRunner {
                   uint32_t* timestampUsed = nullptr, bool sensitive = false, bool escape = false);
   // ---------------------------------------------------------------- a region load (task p1.33-96)
   //
-  // **The gate before every console line of every job**: the line that ends a region load first
-  // where the claim asked for one - one line a job, after the login where the job has one, because
-  // `cliLine` is reached only once a session is in force - and then nothing at all once three
-  // tries of that line have gone unanswered. `Ok` when the line may go out; `Unreachable` when
-  // this console reads every line as a region name and nothing more is sent to it.
+  // **The claim's ask, before every console line of every job**: the line that ends a region load
+  // where the claim asked for one - one line a job, after the login where the job has one,
+  // because `cliLine` is reached only once a session is in force.
+  //
+  // **And then the job's own lines, whatever came of it** (task p1.36-102). Until that task three
+  // unanswered tries meant *this console reads every line as a region name* and the job sent
+  // nothing more: job 87222 of 19 December logged in, sent the closing line three times and ended
+  // with its `advert` never sent. Three silences on a two-hop path are 64 in 100 and say nothing;
+  // a line read as a region name does nothing, because it has no indent; and an answer to any of
+  // the job's own lines says the console was open all along. So nothing is withheld here.
   //
   // `cliLine` asks it itself, which is the **one place** every console line of every handler
   // passes through, and `runConfigApply` asks it once more before the plan: a region load's own
   // lines are pushed without waiting for a reply and reach the mesh without passing here.
-  Outcome openTheConsole(const ClaimedJob& job, Context& ctx);
+  void openTheConsole(const ClaimedJob& job, Context& ctx);
   // **The closing line**: one space with no prefix (`kRegionLoadTerminator`), sent until it is
   // answered, three times at most, each try a transaction of its own and each one past the lease.
   // What it came to lands on `ctx.regionLoad`.
@@ -849,11 +839,6 @@ class JobRunner {
   // rather than a line of its own - the same reason `wayBackWhy` is: a job's log is 2 048 bytes
   // and the evidence of what the job itself did is worth more than a second sentence.
   void closeRegionLoad(const ClaimedJob& job, Context& ctx, const char* why);
-  // The check after a console line went unanswered: once a job, and only where a login, a request
-  // or a line of this job **was** answered and the line is not one whose silence *is* the answer
-  // (`cliSilenceIsTheAnswer`). True when a load was open, which is what earns that line one more
-  // send - it was read as a region name and did not run.
-  bool readAsARegion(const ClaimedJob& job, Context& ctx, const char* command);
   // The common shape of the two: the send, the wait, the retry and the re-login.
   template <typename Send>
   Outcome exchange(const ClaimedJob& job, Context& ctx, const char* what, bool retry, bool text, Send send,
@@ -864,7 +849,14 @@ class JobRunner {
   // dropped with a line in the job's log while the wait goes on to its end. The reply that is
   // this line's lands in `Scratch::cliReply` with its prefix taken off, so nothing downstream
   // sees it. With no prefix on the line this is the one `awaitText` it always was.
-  bool awaitCliReply(const ClaimedJob& job, const char* what, int attempt);
+  //
+  // **And the repeater's clock, off the first console reply of a job that made no login** (task
+  // p1.36-102): a CLI reply is a TXT_MSG whose first four bytes are `getCurrentTimeUnique()` on
+  // the repeater, exactly as a login reply's are (`ReplyCodec.h`, `parseCliReply`). A `none` job
+  // never sees a login reply, so until this task it reported no clock at all and a `clock.sync`
+  // had to log in for one; now the first reply its own lines earn fills the pair, and the last
+  // answered login of a job that logs in still wins for one that does.
+  bool awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, int attempt);
   // The prefix the next console line of this job goes out with, into `Scratch::cliPrefix`:
   // counted out one per line and per try from the job's own seeded series (Context above). The
   // empty string for a line that must go bare - `cliLineTakesPrefix` says which, and a repeater

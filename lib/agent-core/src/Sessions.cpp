@@ -41,6 +41,23 @@ bool WayBackStore::holds(const char* key, const uint8_t* pathBytes, uint8_t path
   return i >= 0 && told_[static_cast<size_t>(i)].samePathAs(pathBytes, pathLen, hasPath);
 }
 
+void WayBackStore::heard(const char* key) {
+  const int i = indexOf(key);
+  if (i >= 0) told_[static_cast<size_t>(i)].silentJobs = 0;
+}
+
+void WayBackStore::nothingHeard(const char* key) {
+  const int i = indexOf(key);
+  if (i < 0) return;
+  WayBackTold& row = told_[static_cast<size_t>(i)];
+  if (row.silentJobs < kSilentJobsBeforeTelling) row.silentJobs++;
+}
+
+bool WayBackStore::owedAfterSilentJobs(const char* key) const {
+  const int i = indexOf(key);
+  return i >= 0 && told_[static_cast<size_t>(i)].silentJobs >= kSilentJobsBeforeTelling;
+}
+
 void WayBackStore::note(const char* key, const uint8_t* pathBytes, uint8_t pathLen, bool hasPath) {
   if (key == nullptr || key[0] == '\0') return;
   int i = indexOf(key);
@@ -60,6 +77,9 @@ void WayBackStore::note(const char* key, const uint8_t* pathBytes, uint8_t pathL
   }
   WayBackTold& row = told_[static_cast<size_t>(i)];
   std::snprintf(row.key, sizeof row.key, "%s", key);
+  // A fresh telling starts the count of silent jobs again (task p1.36-102): what it counts is
+  // jobs since the repeater was last told, so the three that bought this packet are spent.
+  row.silentJobs = 0;
   row.hasPath = hasPath;
   row.pathLen = hasPath ? pathLen : 0;
   std::memset(row.path, 0, sizeof row.path);

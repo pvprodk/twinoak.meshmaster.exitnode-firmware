@@ -776,7 +776,8 @@ void AgentMesh::takeText(const uint8_t* data, size_t len, const mesh::Packet* pk
   // hold for it. A text of another type is still dropped here, as it always was.
   if (awaiting_ != Awaiting::Text) return;
   char text[kMaxCliReplyLen + 1];
-  if (!parseCliReply(data, len, text, sizeof text)) {
+  uint32_t repeaterClock = 0;
+  if (!parseCliReply(data, len, text, sizeof text, &repeaterClock)) {
     LOG_D("mesh: a text of another type arrived from the peer and was dropped");
     return;
   }
@@ -784,6 +785,12 @@ void AgentMesh::takeText(const uint8_t* data, size_t len, const mesh::Packet* pk
   reply_.kind = MeshReply::Kind::Text;
   reply_.route = routeOf(pkt);
   noteReplyHome(pkt);
+  // **A console reply's four bytes are the repeater's own clock** (task p1.36-102), as a login
+  // reply's are: `handleCommand`'s answer is a TXT_MSG stamped with `getCurrentTimeUnique()` on
+  // the repeater. Nothing matches a text reply on it - it carries no tag of ours - so it is
+  // handed through on `tag`, which is the field that holds exactly those four bytes for every
+  // other kind of reply, and the library decides what to do with it (`awaitCliReply`).
+  reply_.tag = repeaterClock;
   std::memcpy(reply_.text, text, sizeof reply_.text);
 }
 
