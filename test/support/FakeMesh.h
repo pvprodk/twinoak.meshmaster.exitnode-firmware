@@ -70,6 +70,7 @@
 // answer: cli-not-admin         cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:830-831 MyMesh::onPeerDataRecv -- a text message from a sender below admin is dropped without a word
 // answer: cli-retry             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:842-874 MyMesh::onPeerDataRecv -- a sender timestamp equal to the last is a retry: nothing is run and the empty reply is not sent, and one below it is a replay. Since 1.19 two tests come first: a text payload that is not valid UTF-8 followed by zero padding is dropped and counted in `ERR_EVENT_DIAG1` (`mesh::isValidUtf8TextAndPadding`, src/helpers/UTF8Helpers.h), and a text that matches the reply the repeater last sent is ignored. Every console line this agent sends is printable ASCII and zero-padded by the cipher, so both let it through
 // answer: cli-reply             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:875-893 MyMesh::onPeerDataRecv -- a non-empty reply is a TXT_MSG of the repeater's own clock, TXT_TYPE_CLI_DATA in the flags byte, then the text. Since 1.19 the repeater's own buffer for it is 169 bytes rather than 166 (five of header, three of reflected prefix, 160 of text and a NUL) and it remembers the reply it just sent, so a text of ours that echoed one back would be ignored rather than run
+// answer: cli-clock             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:877-882 MyMesh::onPeerDataRecv -- those four bytes are `getRTCClock()->getCurrentTimeUnique()` on the repeater, which is the same clock a login reply begins with: a job that makes no login reads the repeater's clock off its first console reply and off nothing else (task p1.36-102). The one case they are not that clock exactly is the workaround two lines down - a value equal to the sender's timestamp is bumped by one second, so the reading can be one second high on a repeater whose clock is already ours
 // answer: cli-setperm           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1377-1398 MyMesh::handleCommand -- `setperm <pubkey-hex> <level>` answers OK, or Err - bad params / Err - bad pubkey / Err - invalid params
 // answer: cli-setperm-zero      cite: fw companion-v1.19.0 a2921870 src/helpers/ClientACL.cpp:130-142 ClientACL::applyPermissions -- a setperm at the guest role **deletes** the entry and moves the later ones down; it is not an entry held at guest, and a second setperm for the same key is then `Err - invalid params`
 // answer: cli-setperm-zero      cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:798-886 MyMesh::onPeerDataRecv -- the reply is addressed to `client`, a pointer into the slot the sender held **before** handleCommand ran, so a deletion at or below that slot sends the "OK" to whichever client now sits in it and it never reaches us (task p1.10-48)
@@ -1215,8 +1216,13 @@ class FakeMesh : public mm::IMesh {
     if (plaintext.size() > kDatagramPlaintextMax) return p;
     pad(plaintext);
     char parsed[mm::kMaxCliReplyLen + 1] = {0};
-    if (!mm::parseCliReply(plaintext.data(), plaintext.size(), parsed, sizeof parsed)) return p;
+    uint32_t repeaterClock = 0;
+    if (!mm::parseCliReply(plaintext.data(), plaintext.size(), parsed, sizeof parsed, &repeaterClock)) return p;
     p.reply.kind = mm::MeshReply::Kind::Text;
+    // answer: cli-clock - a console reply's own four bytes are this repeater's clock, exactly as a
+    // login reply's are, and `AgentMesh::takeText` hands them through on `tag` (task p1.36-102).
+    // Nothing matches a text reply on them: the prefix the firmware reflects is what does that.
+    p.reply.tag = repeaterClock;
     std::memcpy(p.reply.text, parsed, std::strlen(parsed) + 1);
     p.has = true;
     return p;

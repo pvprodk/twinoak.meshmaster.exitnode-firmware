@@ -441,8 +441,53 @@ TEST(WaysBack, TheSlotsAreReadableForTheConsoleAndHoldNoSecret) {
 // rail holds it.
 TEST(WaysBack, TheTableIsTheSizeTheReportSays) {
   EXPECT_EQ(mm::kWayBackPathCap, 24u);
-  EXPECT_EQ(sizeof(mm::WayBackTold), 91u) << "65 of key, one flag, one length byte, 24 of path";
-  EXPECT_EQ(sizeof(mm::WayBackStore), 737u) << "eight rows, eight used flags and the round-robin index";
+  EXPECT_EQ(sizeof(mm::WayBackTold), 92u)
+      << "65 of key, one flag, one length byte, 24 of path, and one count of silent jobs (task p1.36-102)";
+  EXPECT_EQ(sizeof(mm::WayBackStore), 745u) << "eight rows, eight used flags and the round-robin index";
+}
+
+// **The count of jobs in a row that heard nothing** (task p1.36-102), which is the one thing this
+// table grew by: a repeater that restarts answers along the path it last wrote to flash and
+// nothing an exit node can see says so, so three such jobs buy one more telling of the way back.
+TEST(WaysBack, ThreeJobsThatHeardNothingOweATellingAndAnythingHeardStartsTheCountAgain) {
+  mm::WayBackStore told;
+  const uint8_t path[] = {0xa1, 0x7f};
+  told.note("a1b2", path, (0 << 6) | 2, true);
+  ASSERT_NE(told.slot(0), nullptr);
+  EXPECT_EQ(told.slot(0)->silentJobs, 0) << "a fresh telling starts the count at nothing";
+  EXPECT_FALSE(told.owedAfterSilentJobs("a1b2"));
+
+  told.nothingHeard("a1b2");
+  EXPECT_FALSE(told.owedAfterSilentJobs("a1b2")) << "one silent job is what a lossy path sounds like";
+  told.nothingHeard("a1b2");
+  EXPECT_EQ(told.slot(0)->silentJobs, 2);
+  EXPECT_FALSE(told.owedAfterSilentJobs("a1b2")) << "and so are two";
+  told.nothingHeard("a1b2");
+  EXPECT_EQ(told.slot(0)->silentJobs, mm::WayBackStore::kSilentJobsBeforeTelling);
+  EXPECT_TRUE(told.owedAfterSilentJobs("a1b2")) << "three in a row are the evidence";
+
+  // The count stops at the bound rather than wrapping: a repeater nobody reaches for a day is
+  // owed one telling and not 255.
+  for (int i = 0; i < 300; i++) told.nothingHeard("a1b2");
+  EXPECT_EQ(told.slot(0)->silentJobs, mm::WayBackStore::kSilentJobsBeforeTelling);
+
+  // Anything heard from it starts the row again, and so does the telling itself.
+  told.heard("a1b2");
+  EXPECT_EQ(told.slot(0)->silentJobs, 0);
+  EXPECT_FALSE(told.owedAfterSilentJobs("a1b2"));
+  told.nothingHeard("a1b2");
+  told.nothingHeard("a1b2");
+  told.nothingHeard("a1b2");
+  ASSERT_TRUE(told.owedAfterSilentJobs("a1b2"));
+  told.note("a1b2", path, (0 << 6) | 2, true);
+  EXPECT_FALSE(told.owedAfterSilentJobs("a1b2")) << "the telling spent the three";
+
+  // A key the table does not hold is owed a telling for want of a row, and nothing here could make
+  // that truer: all three are safe to call for one.
+  told.nothingHeard("nobody told this one");
+  told.heard("nobody told this one");
+  EXPECT_FALSE(told.owedAfterSilentJobs("nobody told this one"));
+  EXPECT_EQ(told.count(), 1u) << "and none of the three writes a row";
 }
 
 }  // namespace

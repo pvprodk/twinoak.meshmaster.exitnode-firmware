@@ -131,6 +131,9 @@ struct MeshReply {
   uint8_t len = 0;
 
   // A TXT_MSG: the CLI reply's text, as CommonCLI wrote it (at most 160 characters), untrimmed.
+  // `tag` carries the reply's own four bytes here too (task p1.36-102), which for a text reply are
+  // the **repeater's clock** and no tag of ours: a console reply is matched by the prefix the
+  // firmware reflects and never by these bytes. A mesh that cannot say leaves it 0.
   char text[kMaxCliReplyLen + 1] = {0};
 
   // A TRACE, as Mesh::onTraceRecv delivers it. `traceFinalSnr` is what this board measured on

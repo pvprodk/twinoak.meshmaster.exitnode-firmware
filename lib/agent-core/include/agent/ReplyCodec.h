@@ -288,6 +288,11 @@ constexpr size_t kMaxCliReplyLen = 160;
 // `data` is the datagram's plaintext, timestamp first. False when it is not a CLI reply this
 // firmware reads (too short, or a text type that is neither of the two). The text is copied up
 // to its first NUL or kMaxCliReplyLen bytes.
-bool parseCliReply(const uint8_t* data, size_t len, char* text, size_t cap);
+//
+// **`clock`, when given, receives those first four bytes** (task p1.36-102): the repeater's own
+// `getCurrentTimeUnique()`, exactly as a login reply's four bytes are, and the only reading of a
+// repeater's clock a job that makes no login has. It is matched on nothing - a text reply carries
+// no tag of ours - so it is handed back and never compared.
+bool parseCliReply(const uint8_t* data, size_t len, char* text, size_t cap, uint32_t* clock = nullptr);
 
 }  // namespace mm

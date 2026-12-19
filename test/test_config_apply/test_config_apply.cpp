@@ -497,8 +497,10 @@ TEST(RegionLoad, TheAnswerSaysWhetherALoadWasOpenAndHowManyRegionsItLoaded) {
 }
 
 // **A silence that is no silence to read** (task p1.33-96): the three lines this firmware sends
-// that the repeater answers with nothing by design, which earn no closing line after them.
-TEST(RegionLoad, ThreeLinesAreAnsweredWithNothingByDesignAndEarnNoClosingLine) {
+// that the repeater answers with nothing by design. Since task p1.36-102 the library asks this of
+// nothing - no closing line follows a silence any more - and the reading stays because it is the
+// .NET agent's own table and because a consumer composing its own lines needs it.
+TEST(RegionLoad, ThreeLinesAreAnsweredWithNothingByDesign) {
   const std::string own = std::string(64, 'a');
   EXPECT_TRUE(mm::cliSilenceIsTheAnswer("reboot", own.c_str()));
   EXPECT_TRUE(mm::cliSilenceIsTheAnswer("region load", own.c_str()));
@@ -517,6 +519,62 @@ TEST(RegionLoad, ThreeLinesAreAnsweredWithNothingByDesignAndEarnNoClosingLine) {
   // A board that does not know its own key cannot judge the one clause that needs it, and reads
   // such a line as any other.
   EXPECT_FALSE(mm::cliSilenceIsTheAnswer(("setperm " + own + " 1").c_str(), nullptr));
+}
+
+// **The table of lines that may be sent again** (task p1.36-102; meshmaster.dk's task p4.66-301,
+// whose two columns these are). The rule is *running it twice leaves the repeater as running it
+// once does, or costs one more advert*, and every row of it is a branch of `CommonCLI` at the pin.
+TEST(RegionLoad, TheTableOfConsoleLinesThatMayBeRepeated) {
+  const std::string own = std::string(64, 'a');
+  const char* const ours = own.c_str();
+
+  // The contract's left column, line for line.
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("get name", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("get radio", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("set tx 20", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("set name Grenaa Chimney #1", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("ver", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("clock", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("neighbors", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("region", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("region get dk", ours)) << "the forms of region that only read";
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("region home", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("region default", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("advert", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("advert.zerohop", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("time 1790000000", ours));
+  EXPECT_TRUE(mm::cliLineMayBeRepeated(("setperm " + own + " 0").c_str(), ours))
+      << "once it has run this key is no longer admin, so the second send runs nothing";
+  EXPECT_TRUE(mm::cliLineMayBeRepeated(("setperm " + std::string(64, 'A') + " 0").c_str(), ours))
+      << "the key is hex and the comparison is case-folded";
+  // `board` is the only line here the contract's table names in neither column: it is a
+  // `config.read`'s second extra line and it only reads, which is the rule the table applies.
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("board", ours));
+
+  // And the right-hand column: every other line goes once.
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("reboot", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("password x", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("set prv.key x", ours)) << "this repeater's identity, and no preference";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated(("setperm " + std::string(64, 'b') + " 0").c_str(), ours))
+      << "somebody else's entry: a revoke of theirs, which no silence may be spent twice on";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated(("setperm " + own + " 1").c_str(), ours))
+      << "our own key at any level but 0 is the line that cannot be asked twice (task p1.10-48)";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("region load", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("region save", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("region default dk", ours)) << "that form sets the scope";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("region home dk", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("region put dk", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("clock sync", ours)) << "the bare `clock` reads; this one sets";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated(mm::kRegionLoadTerminator, ours)) << "the closing line has tries of its own";
+  EXPECT_FALSE(mm::cliLineMayBeRepeated("", ours));
+  EXPECT_FALSE(mm::cliLineMayBeRepeated(nullptr, ours));
+  // A board that does not know its own key cannot judge the `setperm` clause, and the line goes
+  // once - which is where it was.
+  EXPECT_FALSE(mm::cliLineMayBeRepeated(("setperm " + own + " 0").c_str(), nullptr));
+  // The indent `handleCommand` skips is skipped here too, as `cliSilenceIsTheAnswer` skips it.
+  EXPECT_TRUE(mm::cliLineMayBeRepeated("  get name", ours));
+  // And three is the bound every one of them shares with a request.
+  EXPECT_EQ(mm::kNoLoginMaxTries, 3);
 }
 
 // The terminator goes out even when the sequence died of the lease: a repeater left in load mode
