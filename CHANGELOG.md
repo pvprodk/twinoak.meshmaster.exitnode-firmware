@@ -31,15 +31,17 @@ release workflow opens the next section when it moves the version on, and
 `tools/release.ps1 -Action check` fails in CI when the heading and `VERSION`
 disagree.
 
-## v0.7.17
+## v0.7.18
 
 **No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
 where they were, and the contract fixtures' manifest commit is unchanged. The
-library is **0.7.17** and reads a repeater's replies against MeshCore
-`companion-v1.19.0` (`a2921870`), as 0.7.16 did. What did move is one **contract**
+library is **0.7.18** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.17 did. What did move is one **contract**
 on a field your mesh fills, two free functions that each gained a **defaulted**
 parameter, and a good deal of the air (task p1.36-102; meshmaster.dk's tasks 298
-and 301, which amend the contracts of its 294 and 296).
+and 301, which amend the contracts of its 294 and 296). **v0.7.17 answered all
+four questions exactly as 0.7.16 did** — its section says so — so every *where it
+was* below is 0.7.16's and is also what a board in the field is running.
 
 **What your `IMesh` is now asked for, and it is one line.** Set `MeshReply::tag`
 to the **repeater's clock** on a *text* reply. A CLI reply carries that clock in
@@ -98,6 +100,10 @@ packet again on silence:
   byte a row more than 0.7.16, for that count; anything heard puts it back to
   zero. A consumer that holds either number in a `static_assert` reads eight
   bytes more of static RAM.
+
+## v0.7.17
+
+Nothing yet.
 
 ## v0.7.16
 
