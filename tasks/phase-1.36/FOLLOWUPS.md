@@ -12,3 +12,7 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   same name in meshmaster.dk's pile 4.66.
 - [ ] **[later] The fixtures that wait** are some two dozen: the sync
   (`tools/sync-fixtures.ps1`).
+- [ ] **[next] `ClaimedJobFirmwareLevel.json` against that repository's `master`,** once its task
+  p4.66-301 has landed there: it was written from the contract's line on 19 December because pile
+  4.66 had run its task 298 and no more, so the byte-for-byte comparison, the sync and the
+  deletion are all still owed (`tests/fixtures/contracts-ahead/README.md`).

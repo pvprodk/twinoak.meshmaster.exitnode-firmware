@@ -578,6 +578,67 @@ TEST(Claim, TheFourteenTypesAreTheOnesThisFirmwareAdvertisesInTheFixturesOrder) 
 
 
 // ---------------------------------------------------------------------------------------------
+// The firmware level in a claim (task p1.36-103; meshmaster.dk's task p4.66-301)
+
+// **tests/fixtures/contracts-ahead/ClaimedJobFirmwareLevel.json**, read with the firmware's own
+// parser: the `none` claim with `,"firmwareLevel":2` before its closing brace, which is the
+// contract's own line about the bytes. The waiting fixture beside it - the same claim without the
+// member - is what every server of today sends, and it must read as *nothing is known*.
+TEST(Claim, TheFirmwareLevelOfTheWaitingFixtureIsReadAndAbsentIsNothingKnown) {
+  const std::string head = "{\"serverTime\":\"2026-09-18T10:00:03Z\",\"jobs\":[";
+  std::string reply = head + waiting("ClaimedJobFirmwareLevel") + "," + waiting("ClaimedJobLoginNone") + "]}";
+  mm::ClaimedJob jobs[mm::kClaimMax];
+  int count = 0;
+  uint32_t serverTime = 0;
+  char err[96] = {0};
+  ASSERT_TRUE(mm::parseClaimResponse(&reply[0], reply.size(), jobs, mm::kClaimMax, count, serverTime, err, sizeof err))
+      << err;
+  ASSERT_EQ(count, 2);
+
+  EXPECT_TRUE(jobs[0].loginNone) << "the level travels beside the word, and the fixture carries both";
+  EXPECT_TRUE(jobs[0].hasFirmwareLevel);
+  EXPECT_EQ(jobs[0].firmwareLevel, 2);
+  EXPECT_TRUE(jobs[0].hasAclLevel) << "and the rest of the claim is the claim it was";
+  EXPECT_EQ(jobs[0].aclLevel, 3);
+
+  EXPECT_TRUE(jobs[1].loginNone);
+  EXPECT_FALSE(jobs[1].hasFirmwareLevel) << "no member at all is nothing known about the level";
+  EXPECT_EQ(jobs[1].firmwareLevel, 0);
+}
+
+// Anything that is not a number is read as absent, which is what every claim said before the
+// member existed: a word, a null, a `true`, and a number no `FIRMWARE_VER_LEVEL` can be.
+TEST(Claim, AFirmwareLevelThatIsNotAByteIsReadAsAbsent) {
+  const std::string head = "{\"serverTime\":\"2026-09-18T10:00:03Z\",\"jobs\":[";
+  const std::string common =
+      ",\"repeater\":{\"id\":17,\"label\":\"x\",\"publicKey\":\"a1b2\"},\"credentialClass\":\"acl\","
+      "\"leaseUntil\":\"2026-09-18T10:02:03Z\",\"timeouts\":{\"perHopMs\":4000,\"loginMs\":8000},"
+      "\"payload\":{},\"credential\":{\"acl\":3},\"login\":\"none\",\"firmwareLevel\":";
+  mm::ClaimedJob jobs[mm::kClaimMax];
+  int count = 0;
+  uint32_t serverTime = 0;
+  char err[96] = {0};
+  for (const char* value : {"\"2\"", "null", "true", "-1", "256", "1000000"}) {
+    std::string one = head + "{\"id\":44,\"type\":\"cli\"" + common + value + "}]}";
+    ASSERT_TRUE(mm::parseClaimResponse(&one[0], one.size(), jobs, mm::kClaimMax, count, serverTime, err, sizeof err))
+        << value << ": " << err;
+    ASSERT_EQ(count, 1) << value;
+    EXPECT_FALSE(jobs[0].hasFirmwareLevel) << value << " is not a level";
+    EXPECT_TRUE(jobs[0].loginNone) << value << ": and the rest of the claim is still read";
+  }
+  // The levels a login reply can really carry are read, 0 among them: 0 is *this repeater does not
+  // reflect the prefix*, which is a thing to be told and not the absence of being told it.
+  for (const char* value : {"0", "1", "2", "255"}) {
+    std::string one = head + "{\"id\":45,\"type\":\"cli\"" + common + value + "}]}";
+    ASSERT_TRUE(mm::parseClaimResponse(&one[0], one.size(), jobs, mm::kClaimMax, count, serverTime, err, sizeof err))
+        << value << ": " << err;
+    ASSERT_EQ(count, 1) << value;
+    EXPECT_TRUE(jobs[0].hasFirmwareLevel) << value;
+    EXPECT_EQ(std::to_string(jobs[0].firmwareLevel), value);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // route.flood (task p1.29-86; meshmaster.dk's task p4.58-282)
 
 // The payload is **tests/fixtures/contracts-ahead/RouteFloodPayload.json** until meshmaster.dk's

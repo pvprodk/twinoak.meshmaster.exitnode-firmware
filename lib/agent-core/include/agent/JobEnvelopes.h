@@ -123,6 +123,24 @@ struct ClaimedJob {
   // only where the level beside it meets what the type needs, which is `entryMeetsTheNeed` below.
   bool loginNone = false;
 
+  // **The repeater's firmware level, as the server knows it** (task p1.36-103; meshmaster.dk's
+  // task p4.66-301): `firmwareLevel`, beside the credential, a number or absent. It is
+  // MeshCore's `FIRMWARE_VER_LEVEL` as the repeater's **last answered login** carried it, kept
+  // with the pair on the server and handed back in the claim.
+  //
+  // A job that makes no login never sees a login reply, so until this task it never learned the
+  // level and its console lines went bare - unprotected on exactly the paths a `none` job is
+  // marked for. Such a job now takes the claim's level **for what a login would have told it**,
+  // which is what `cliLineTakesPrefix` and `kCliPrefixVerLevel` are then weighed against
+  // (agent/CliReplies.h). A job that **logs in** takes its own login's answer whatever the claim
+  // says: that answer is the level of the firmware now, where the claim's is the level of the
+  // firmware at the last login the server saw answered.
+  //
+  // Absent is what every claim said before the member existed, and reads as *nothing is known*:
+  // a job that makes no login then sends its lines bare, as before.
+  bool hasFirmwareLevel = false;
+  uint8_t firmwareLevel = 0;
+
   // `credential.candidate` (task p4-55): `new` or `old` when the material is one of the two
   // candidates of an unverified credential. The job then logs in afresh whatever the cache
   // holds, because the server reads its outcome as the verdict on exactly this material. A

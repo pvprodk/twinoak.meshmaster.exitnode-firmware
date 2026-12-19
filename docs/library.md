@@ -526,21 +526,31 @@ and the rest is run. `a7|get name` is answered `a7|> Grenaa Chimney #1`. It is
 there for the companion radio's CLI and has been in the repeater since commit
 `1209d54d` of 27 February 2025, released in `repeater-v1.0.0a`.
 
-So every console line the library sends now carries one, **counted out per line
-and per try**, and only a reply that starts with it is that line's answer:
-another prefix, or none, is a late reply, dropped with a line in the job's log
+So every console line the library sends now carries one, **counted out one per
+line**, and only a reply that starts with it is that line's answer: another
+prefix, or none, is a late reply, dropped with a line in the job's log
 while the wait runs to its end (`JobRunner::awaitCliReply`, eight drops a wait as
 §3.6's bound is, and the drops do not extend the wait). The reply that is this
 line's reaches the rest of the library with its prefix taken off, so nothing
 downstream — `cliReplyValue`, `cliReplyIsConfirmed`, the apply engine, the
 password echo — sees it at all.
 
+**One per line, and not one per try** (unreleased, task p1.36-103). Until that
+task each try of a line drew a prefix of its own, so the reply to try 1 arriving
+while try 2 was awaited was dropped as another line's — and on a path where an
+answer takes eleven seconds that is the answer the job wants. A line goes out
+again only where running it twice leaves the repeater as running it once does
+(§3.11's table), so **the reply to any try of a line is that line's answer** and
+every try carries the one prefix. Two separate sends of the same text still draw
+two prefixes, which is what the two rounds of §3.7 stand on: there the second
+round is a decision taken after a check, not a retry.
+
 **Four kinds of line go bare**, and each is a reading of the firmware rather than
 a preference (`agent/CliReplies.h`):
 
 | the line | why |
 |---|---|
-| a repeater whose **FIRMWARE_VER_LEVEL this job does not know**, or whose level is below 1 | the level is in the login reply only since `repeater-v1.9.0` (commit `c2159634`, 25 September 2025), seven months *after* the prefix, so any level at all means the prefix is reflected — but a repeater that names none is either older than the prefix or between the two releases, and the two cannot be told apart. Nothing looser is used: the `ver` text is a console reply, which is the thing being matched. A repeater that does not strip the prefix **runs it**: `rep-v6` answers `a7|get name` with `Unknown: a7|get name (commands: …)` |
+| a repeater whose **FIRMWARE_VER_LEVEL this job does not know**, or whose level is below 1 | the level is in the login reply only since `repeater-v1.9.0` (commit `c2159634`, 25 September 2025), seven months *after* the prefix, so any level at all means the prefix is reflected — but a repeater that names none is either older than the prefix or between the two releases, and the two cannot be told apart. Nothing looser is used: the `ver` text is a console reply, which is the thing being matched. A repeater that does not strip the prefix **runs it**: `rep-v6` answers `a7|get name` with `Unknown: a7|get name (commands: …)`. A job that makes **no login** is told the level by its claim instead (unreleased, task p1.36-103, §3.11); the job's log says which of the two it was — *has not been told the repeater's firmware level* for a job nothing told, and *this repeater's firmware is level N, below 1* for one that was told a level under the bar |
 | a line of **two characters or fewer** | `strlen(command) > 4` is `handleCommand`'s own condition, with the prefix on it. The region loader's terminator is one space, and that is how it stays bare |
 | `region` and `region def …` | their reply is `RegionMap::exportTo(reply, 160)`, the whole of the repeater's reply window (`onPeerDataRecv`'s `uint8_t temp[166]`, the reply at `&temp[5]`). The prefix is reflected into the front of that same window, so three characters of it are three the map has not got — and a full map plus a prefix would write past the end of that buffer, which is the repeater's stack |
 | a line the caller **awaits no reply for**, and an **escape line** that ends a mode | the reflected prefix alone is a non-empty reply (`if (text_len > 0)`), so prefixing a silent line would put a packet on the air for every region in a map; and `handleCommand` returns from its region-load branch *before* it reads a prefix, so a line sent in that mode would be loaded as a region named `a7|…` |
@@ -549,7 +559,10 @@ A **session reused from an earlier job** carries no firmware level into this one
 (`JobContext.FirmwareVerLevel` is this job's own login's), so its console lines
 go bare. That is the conservative half of the first row and not a bug, but it is
 the one case where the protection is absent and a reply can still be late: the
-level would have to be kept with the session for it to hold there.
+level would have to be kept with the session for it to hold there. A claim's
+`firmwareLevel` does not stand in for it either — it is read only for a job that
+makes **no** login, because a job that logs in has a fresher answer of its own
+and must not be overruled by what the server last saw.
 
 **Nothing of a password changed.** `password <new>` and
 `set guest.password <new>` are sensitive with a prefix exactly as they were
@@ -834,10 +847,23 @@ runner; an exit node that does not say it keeps getting claims of today's shape
 and runs them exactly as it did.
 
 **What the claim carries.** `ClaimedJob::loginNone`, read from the claim's
-`login`, which is its **last** member. `"none"` is the only word this end acts
+`login`. `"none"` is the only word this end acts
 on: `"afterSilence"`, any other word, and a claim with no member at all are all
 read as *log in as you always did*. A word a consumer does not know must never
 turn a login off.
+
+**And the repeater's firmware level beside it** (unreleased, task p1.36-103;
+meshmaster.dk's task p4.66-301). `ClaimedJob::firmwareLevel`, read from the
+claim's `firmwareLevel` — a number or absent, and the **last** member of the
+envelope, after `login`. It is MeshCore's `FIRMWARE_VER_LEVEL` as the repeater's
+last answered login carried it, kept with the pair on the server, and a job that
+makes no login takes it **for what a login would have told it**: that is what
+decides whether its console lines carry a reflected prefix (§3.8). Anything that
+is not a number — a word, a `null`, a server that has never heard of the member,
+a number outside a byte — is read as absent, and absent is *nothing is known*, so
+such a job's lines go bare as they did before. A job that **logs in** reads the
+member not at all: its own login's answer is the level of the firmware now, where
+the claim's is the level at the last login the server saw answered.
 
 **What is weighed before anything is sent.** The level a type needs **on the
 entry** is `mm::levelNeededOnTheEntry` (`agent/JobEnvelopes.h`), which is the
@@ -945,12 +971,15 @@ did, and `mm::kJobLoginAfterSilence` stays in `agent/JobEnvelopes.h` as the word
 this end reads and never writes. `loggedInAs` is written only where a login *was*
 answered.
 
-**What such a job gives up.** It never sees a login reply, so it never learns the
-repeater's firmware level, and its console lines therefore carry **no reflected
-prefix** (§3.8): on a repeater old enough to need one, a reply cannot be told
-from another line of that console's traffic. And it raises no grant, so there is
-nothing for the ACL restore to put back and none is sent (§3.5). The server marks
-a job `none` knowing both.
+**What such a job gives up.** It raises no grant, so there is nothing for the ACL
+restore to put back and none is sent (§3.5). The server marks a job `none`
+knowing it.
+
+Until unreleased (task p1.36-103) it gave up one thing more: it never saw a login
+reply, so it never learned the repeater's firmware level and its console lines
+carried **no reflected prefix** (§3.8) — unprotected on exactly the paths such a
+claim is written for. The claim says the level now, and a claim that says none
+leaves that job's lines bare as before.
 
 **The repeater's clock it does get** (unreleased, task p1.36-102). A console
 reply carries the repeater's clock in the same leading four bytes a login's

@@ -12,7 +12,8 @@
 // one of them**, each beside the bytes its task carries: `RouteFloodPayload.json`, the payload of
 // the job type task p1.29-86 built, from the contract text that repository's task p4.58-282 carries
 // word for word; the console's six (task p1.31-88), from its task p4.63-291; and so on down to the
-// three members of a job's paths (task p1.34-99).
+// three members of a job's paths (task p1.34-99) and the firmware level a claim carries (task
+// p1.36-103).
 
 #include <gtest/gtest.h>
 
@@ -485,6 +486,31 @@ const char kDiscoverResultHome[] =
     "{\"path\":{\"hops\":[\"6933\",\"89b8\"],\"source\":\"login\",\"learnedAt\":\"2026-12-17T14:08:00"
     "Z\",\"home\":[\"89b8\",\"6933\"]},\"loggedInAs\":\"admin\"}\n";
 
+// **The claim's firmware level is the `none` claim with the member last** (task p1.36-103). The
+// contract's line says the bytes outright: `ClaimedJobLoginNone.json` with `,"firmwareLevel":2`
+// before the closing brace. So the two waiting files are held to each other here, which is what
+// makes this file the `none` claim plus one member rather than a claim of its own - and the member
+// is **after** `login`, last of the envelope, as every member a task adds to a claim has been.
+TEST(WaitingFixtures, TheFirmwareLevelIsTheNoneClaimWithTheMemberLast) {
+  const std::string level = read_file(ahead_dir() / "ClaimedJobFirmwareLevel.json");
+  const std::string none = read_file(ahead_dir() / "ClaimedJobLoginNone.json");
+  ASSERT_FALSE(level.empty());
+  ASSERT_FALSE(none.empty());
+
+  std::string head = none;
+  while (!head.empty() && (head.back() == '\n' || head.back() == '\r')) head.pop_back();
+  ASSERT_EQ('}', head.back());
+  head.pop_back();
+  EXPECT_EQ(head + ",\"firmwareLevel\":2}\n", level)
+      << "ClaimedJobFirmwareLevel.json is no longer ClaimedJobLoginNone.json plus the one member";
+
+  // Last of the envelope, after the word that earns it: a job that logs in takes its own login's
+  // answer, so the level only ever travels beside `login: none`.
+  EXPECT_NE(std::string::npos, level.find(",\"login\":\"none\",\"firmwareLevel\":2}"));
+  // And a number, not a word: `FIRMWARE_VER_LEVEL` is a byte of the login reply.
+  EXPECT_EQ(std::string::npos, level.find("\"firmwareLevel\":\""));
+}
+
 // **The paths of a job in a result** (task p1.34-99; the same task of that repository): `pathHome`
 // and `pathHomeFrom` say which way back this job told and where its hops came from, and `air` says
 // what the first hop was heard doing with its packets. All three are **absent by contract**, so the
@@ -513,6 +539,23 @@ const char kClaimedJobPathHome[] =
     "9-18T10:00:00Z\",\"home\":[\"7f\",\"a1\"]},\"idempotencyKey\":\"schedule:17:status:2026-09-18T10"
     ":00Z\",\"groupWith\":[12346]}\n";
 
+// **The firmware level in a claim** (task p1.36-103; meshmaster.dk's task p4.66-301). A job the
+// server marks `login: none` makes no login, so it never sees the login reply the repeater's
+// FIRMWARE_VER_LEVEL comes in - and its console lines went bare for it. The claim now says the
+// level the repeater's last answered login carried, and such a job takes it for what a login
+// would have told it. **Written here from the contract's line, not copied**: that repository's
+// pile 4.66 had run its task 298 and no more when this one ran, so the member exists in no
+// generated file yet. The line is exact about the bytes - `ClaimedJobLoginNone.json` with
+// `,"firmwareLevel":2` before the closing brace - which is what makes a reading of a line as
+// good as a copy until the sync proves it.
+const char kClaimedJobFirmwareLevel[] =
+    "{\"id\":12345,\"type\":\"status\",\"repeater\":{\"id\":17,\"label\":\"Grenaa Chimney #1\",\"publ"
+    "icKey\":\"a1b2\"},\"credentialClass\":\"acl\",\"leaseUntil\":\"2026-09-18T10:02:03Z\",\"timeouts"
+    "\":{\"perHopMs\":8000,\"loginMs\":16000},\"payload\":{},\"credential\":{\"acl\":3},\"path\":{\"h"
+    "ops\":[\"a1\",\"7f\"],\"source\":\"advert\",\"learnedAt\":\"2026-09-18T10:00:00Z\"},\"idempotenc"
+    "yKey\":\"schedule:17:status:2026-09-18T10:00Z\",\"groupWith\":[12346],\"login\":\"none\",\"firmw"
+    "areLevel\":2}\n";
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
     {"HeartbeatConsole.json", kHeartbeatConsole},
@@ -537,6 +580,7 @@ const std::vector<Waiting> kWaiting = {
     {"ClaimedJobPathHome.json", kClaimedJobPathHome},
     {"JobResultReportPaths.json", kJobResultReportPaths},
     {"JobAir.json", kJobAir},
+    {"ClaimedJobFirmwareLevel.json", kClaimedJobFirmwareLevel},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {

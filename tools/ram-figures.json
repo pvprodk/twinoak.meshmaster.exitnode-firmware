@@ -22,14 +22,14 @@
   ],
   "boards": {
     "heltec_v3": {
-      "measured": "task p1.36-102: a job is its own packet - one byte a row in the way-back store, for the count of jobs in a row that heard nothing",
-      "total": 206492,
+      "measured": "task p1.36-103: the claim says the firmware level - the member costs no RAM at all (sizeof(mm::ClaimedJob) is 6704 before and after it), and the four bytes on a V3 are the linker's fill between input sections",
+      "total": 206496,
       "sections": {
-        ".dram0.data": 83612,
+        ".dram0.data": 83616,
         ".dram0.bss": 122880,
         ".noinit": 0
       },
-      "fill": 326,
+      "fill": 330,
       "archives": {
         "src/main.cpp": 128742,
         "libagent-core.a": 17997,
@@ -144,7 +144,7 @@
       }
     },
     "heltec_v4": {
-      "measured": "task p1.36-102: a job is its own packet - one byte a row in the way-back store, for the count of jobs in a row that heard nothing",
+      "measured": "task p1.36-103: the claim says the firmware level - the member costs no RAM at all (sizeof(mm::ClaimedJob) is 6704 before and after it), and the four bytes on a V3 are the linker's fill between input sections",
       "total": 206340,
       "sections": {
         ".dram0.data": 83388,
@@ -265,7 +265,7 @@
       }
     },
     "thinknode_m7": {
-      "measured": "task p1.36-102: a job is its own packet - one byte a row in the way-back store, for the count of jobs in a row that heard nothing",
+      "measured": "task p1.36-103: the claim says the firmware level - the member costs no RAM at all (sizeof(mm::ClaimedJob) is 6704 before and after it), and the four bytes on a V3 are the linker's fill between input sections",
       "total": 203980,
       "sections": {
         ".dram0.data": 82836,

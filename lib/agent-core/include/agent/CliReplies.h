@@ -60,6 +60,11 @@ constexpr size_t kCliPrefixLen = 3;
 // told apart, so such a line goes unprefixed, as every line did before this task. Nothing
 // looser than the level is used: the `ver` text is a console reply, which is the very thing
 // being matched.
+//
+// **A job that makes no login is told the level by its claim** (task p1.36-103): a `login: none`
+// claim may carry `firmwareLevel`, which is this level as the repeater's last answered login told
+// the server, and such a job weighs it here exactly as a job weighs its own login's answer. A job
+// that logs in takes its own answer and nothing else.
 constexpr uint8_t kCliPrefixVerLevel = 1;
 
 // The prefix of sequence number `n`, as `"xy|"`: two lowercase hex characters of the byte, which

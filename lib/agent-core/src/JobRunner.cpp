@@ -762,6 +762,19 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
     // `adminSession` asks for admin and the claim has just said the access list holds this key
     // there. No session is stored for it - `hasSession` is what says a login was made.
     ctx.sessionRole = static_cast<uint8_t>(job.aclLevel & kPermRoleMask);
+    // **And the repeater's firmware level, where the claim says it** (task p1.36-103;
+    // meshmaster.dk's task p4.66-301). `ctx.firmwareLevel` is otherwise filled from this job's own
+    // login reply, which a `none` job has not got - so its console lines went bare, unprotected on
+    // exactly the paths such a claim is written for. The claim carries the level the repeater's
+    // last answered login told the server, and a job that makes no login takes it **for what a
+    // login would have told it**; `nextCliPrefix` weighs it exactly as it weighs a login's.
+    //
+    // Only here, and so only for a job that makes no login: a job that logs in takes its own
+    // login's answer, which is the level of the firmware *now*.
+    if (job.hasFirmwareLevel) {
+      ctx.hasFirmwareLevel = true;
+      ctx.firmwareLevel = job.firmwareLevel;
+    }
     // **The way back, when it is owed** (task p1.33-97): before the first send to this repeater
     // along this path since this exit node started. A login is no longer there to hang it on, and
     // a reply the repeater cannot address is flooded by every repeater that hears it.
@@ -998,12 +1011,20 @@ Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what
 // would show a swapped value either: a `get` answers a value and not the key it belongs to.
 //
 // `handleCommand` reflects a two-character prefix and a `|`, so `a7|get name` is answered
-// `a7|> …`. Every console line of a job now carries one, counted out per line and per try, and
-// only a reply that starts with it is the answer; another prefix or none is a late reply,
-// dropped with a line in the job's log while the wait goes on. Where the prefix cannot be used -
-// a repeater whose firmware level this job does not know, a line the firmware reads before it
-// reads a prefix, a line whose reply fills the repeater's reply window - the line goes exactly
+// `a7|> …`. Every console line of a job now carries one, counted out **one per line**, and only a
+// reply that starts with it is the answer; another prefix or none is a late reply, dropped with a
+// line in the job's log while the wait goes on. Where the prefix cannot be used - a repeater whose
+// firmware level neither a login nor the claim has told this job, a line the firmware reads before
+// it reads a prefix, a line whose reply fills the repeater's reply window - the line goes exactly
 // as it did before, which is what `cliLineTakesPrefix` and `kCliPrefixVerLevel` decide.
+//
+// **One per line and not one per try** (task p1.36-103). Until that task each try of a line drew a
+// prefix of its own, so the reply to try 1 arriving while try 2 was awaited was dropped as another
+// line's. On a path where an answer takes eleven seconds (job 87186 of 19 December 2026: 11 315 ms)
+// that is the answer the job wants, and since task p1.36-102 a line goes out again only where
+// running it twice leaves the repeater as running it once does - so the reply to **any** try of a
+// line is that line's answer, and every try of it carries the one prefix. Two `cliLine` calls of
+// the same text still draw two, which is what the two rounds of task p1.10-48 stand on.
 //
 // Nobody has seen a swapped value. 47 and 48 are the two that were seen; this is the third.
 
@@ -1014,13 +1035,27 @@ void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* c
   // terminator is one space, which `cliLineTakesPrefix` would refuse anyway, and any other line
   // the server marks as one is refused here for the same reason.
   if (escape || !cliLineTakesPrefix(command)) return;
-  // Nothing looser than the level the login named (agent/CliReplies.h): not knowing is a line
-  // sent as it was sent before this task, never a guess.
-  if (!ctx.hasFirmwareLevel || ctx.firmwareLevel < kCliPrefixVerLevel) {
+  // Nothing looser than the level this job was told (agent/CliReplies.h) - by its own login, or by
+  // its claim where it makes none (task p1.36-103): not knowing is a line sent as it was sent
+  // before this task, never a guess.
+  if (!ctx.hasFirmwareLevel) {
     if (!ctx.cliPrefixNoted) {
       ctx.cliPrefixNoted = true;
       g_log.add("this job has not been told the repeater's firmware level, so its console lines carry no prefix: a "
                 "reply that arrives late cannot be told from this line's own (task p1.10-49)");
+    }
+    return;
+  }
+  // **Told, and told a level below the bar** (task p1.36-103). The two are one branch of the
+  // firmware's reading and two different things to read in a job's log: a job the claim told
+  // `firmwareLevel` 0 has been told, and what it was told is that this repeater does not reflect
+  // the prefix.
+  if (ctx.firmwareLevel < kCliPrefixVerLevel) {
+    if (!ctx.cliPrefixNoted) {
+      ctx.cliPrefixNoted = true;
+      g_log.add("this repeater's firmware is level %u, below %u, so this job's console lines carry no prefix: a reply "
+                "that arrives late cannot be told from this line's own (task p1.10-49)",
+                static_cast<unsigned>(ctx.firmwareLevel), static_cast<unsigned>(kCliPrefixVerLevel));
     }
     return;
   }
@@ -1050,6 +1085,9 @@ bool JobRunner::awaitCliReply(const ClaimedJob& job, Context& ctx, const char* w
     const int32_t left = static_cast<int32_t>(deadline - millis());
     if (left <= 0) return false;
     if (!mesh_->awaitText(static_cast<uint32_t>(left), pump_)) return false;
+    // The prefix is this **line's**, not this try's (task p1.36-103), so a reply to an earlier try
+    // of it carries the prefix being matched and is taken: the line is one a lost answer may be
+    // asked for again, which is the whole of why it went out twice.
     const char* mine = cliReplyBehindPrefix(mesh_->reply().text, g_cliPrefix);
     if (mine != nullptr) {
       std::snprintf(g_cliReply, sizeof g_cliReply, "%s", mine);
@@ -1160,10 +1198,13 @@ Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what
   // task p1.5-15), because the repeater answers an equal one with nothing and runs nothing, and
   // drops a lower one. A CLI reply carries no tag, so the timestamp stands in for one here - and
   // the prefix, which the repeater reflects, stands in for one on the way back (task p1.10-49).
+  // **One prefix for this line, and every try of it carries it** (task p1.36-103). Drawn here and
+  // not inside the send below, which drew one per attempt: a line only goes out again where running
+  // it twice leaves the repeater as running it once does (task p1.36-102), so the reply to an
+  // earlier try is this line's answer and not another line's. After `openTheConsole`, because the
+  // closing line it may send is a `cliLine` of its own and draws its own (none: it is an escape).
+  nextCliPrefix(job, ctx, command, escape);
   const auto send = [&](uint32_t& tag) {
-    // A fresh prefix per attempt, so a late reply to try 1 is not the answer to try 2 of a
-    // line that is not safe to run twice.
-    nextCliPrefix(job, ctx, command, escape);
     const char* line = command;
     if (g_cliPrefix[0] != '\0') {
       std::snprintf(g_line, sizeof g_line, "%s%s", g_cliPrefix, command);
