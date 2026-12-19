@@ -1820,9 +1820,13 @@ TEST_F(RunnerTest, AConsoleReplyThatCameTooLateIsNotStoredAsTheNextLinesValue) {
             std::string::npos)
       << "the drop is in the job's log, with no byte of the dropped reply in it: " << log;
   EXPECT_NE(log.find("cli 'get name' try 2: ok"), std::string::npos) << log;
-  // The prefix changes with every line and every try, so a late reply to try 1 is not the answer
-  // to try 2 either - which is what made the drop above happen in `get tx`'s wait and not here.
-  EXPECT_NE(mesh.prefixOf("get name", 0), mesh.prefixOf("get name", 1));
+  // The prefix changes with every **line**, and since task p1.36-103 the tries of one line share
+  // it: a reply to try 1 arriving while try 2 is awaited is that line's answer, because a line only
+  // goes out again where running it twice leaves the repeater as running it once does. What is
+  // dropped here is the reply to another **line**, which is the swap this suite exists for - and
+  // this one came too late even for its own line's second try.
+  EXPECT_EQ(mesh.prefixOf("get name", 0), mesh.prefixOf("get name", 1))
+      << "the tries of one line carry one prefix (task p1.36-103)";
   EXPECT_NE(mesh.prefixOf("get name", 1), mesh.prefixOf("get tx"));
   // And no line's reply is read with a prefix still on it.
   EXPECT_EQ(data.find("|"), std::string::npos) << data;
@@ -1886,7 +1890,11 @@ TEST_F(RunnerTest, ARepeaterThatDoesNotSayItReflectsThePrefixIsReadExactlyAsBefo
   EXPECT_NE(data.find("\"name\":\"Grenaa Chimney #1\""), std::string::npos) << data;
   EXPECT_NE(data.find("\"tx\":\"22\""), std::string::npos) << data;
   EXPECT_EQ(transactionsOf(body), 5) << "the login, two gets, ver and board";
-  EXPECT_NE(logOf(body).find("has not been told the repeater's firmware level, so its console lines carry no prefix"),
+  // The level is **told** here and told as 0, which since task p1.36-103 is its own sentence: a
+  // job whose claim says a level has not been left in the dark about it, and the sentence that
+  // says it has is kept for a job nothing told at all.
+  EXPECT_NE(logOf(body).find("this repeater's firmware is level 0, below 1, so this job's console lines carry no "
+                             "prefix"),
             std::string::npos)
       << logOf(body);
 }
@@ -4756,8 +4764,9 @@ TEST_F(RunnerTest, ACliMarkedNoneAtLevelThreeSendsItsLineAndNoLoginAndNoRestore)
   EXPECT_EQ(loginOf(body), "none") << body;
   EXPECT_NE(dataOf(body).find("v1.17.1"), std::string::npos) << "the line really ran: " << dataOf(body);
   // A consequence worth naming: the firmware level comes off a login reply, so a job that makes no
-  // login does not know it and its lines carry no reflected prefix (task p1.10-49).
-  EXPECT_EQ(mesh.prefixOf("ver"), "") << "no login, no firmware level, no prefix";
+  // login does not know it and its lines carry no reflected prefix (task p1.10-49) - unless its
+  // claim says the level, which is task p1.36-103 and which this claim does not.
+  EXPECT_EQ(mesh.prefixOf("ver"), "") << "no login, no level in the claim, no prefix";
 }
 
 // (4) The word alone is not enough: a console line needs admin, and a pair at read-write cannot
@@ -5140,6 +5149,152 @@ TEST_F(RunnerTest, AClaimOfTodaysShapeSendsWhatItSentBeforeThisTask) {
                                       .withLoginWord("someLaterWord"));
   EXPECT_EQ(outcomeOf(unknown), "ok") << unknown;
   EXPECT_EQ(loginOf(unknown), "") << "an unknown word is as if the member were absent: " << unknown;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The claim says the firmware level (task p1.36-103; meshmaster.dk's task p4.66-301)
+//
+// A console line carries a two-character prefix where the repeater's firmware reflects one, so
+// that only a reply carrying this line's own prefix is its answer (task p1.10-49) - and whether it
+// does comes with a login's answer. A job that makes no login had no such answer, so its lines
+// went bare on exactly the paths a `none` claim is written for. The claim now says the level the
+// repeater's last answered login carried, and such a job takes it for what a login would have told
+// it. A job that logs in takes its own answer whatever the claim says.
+
+// (1) The claim says 2, the job makes no login, and its line carries a prefix all the same.
+TEST_F(RunnerTest, ANoneCliWhoseClaimSaysTheFirmwareLevelSendsItsLineWithAPrefix) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12480, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody()
+                                   .sayingFirmwareLevel(2));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 0) << "no login was made: the level came with the claim";
+  ASSERT_EQ(mesh.prefixOf("ver").size(), mm::kCliPrefixLen) << "the line carried a prefix";
+  EXPECT_EQ(mesh.prefixOf("ver")[2], '|');
+  EXPECT_EQ(transactionsOf(body), 1) << "the line alone: a prefix is bytes of a line, not a transaction";
+  EXPECT_NE(dataOf(body).find("v1.17.1"), std::string::npos)
+      << "the line really ran, and its reply came back with the prefix taken off: " << dataOf(body);
+  EXPECT_EQ(dataOf(body).find("|"), std::string::npos) << dataOf(body);
+  const std::string log = logOf(body);
+  EXPECT_NE(log.find("every console line of this job carries the firmware's two-character prefix"), std::string::npos)
+      << log;
+  EXPECT_EQ(log.find("has not been told the repeater's firmware level"), std::string::npos)
+      << "it has been told, by its claim: " << log;
+}
+
+// (2) The same claim with no level in it: the line goes bare, and the log says which of the two it
+// was. This is every claim a server of today writes, so it is also the claim nothing changed for.
+TEST_F(RunnerTest, ANoneCliWhoseClaimSaysNoFirmwareLevelSendsItsLineBareAndSaysSo) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12481, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody());
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.prefixOf("ver"), "") << "nothing told this job the level, so nothing is guessed";
+  EXPECT_NE(logOf(body).find("this job has not been told the repeater's firmware level, so its console lines carry no "
+                             "prefix"),
+            std::string::npos)
+      << logOf(body);
+}
+
+// (3) A claim that says the level is **0**: told, and told that this repeater does not reflect the
+// prefix. The line goes bare and the log names the level, which is the sentence of its own task
+// p1.36-103 split off - the one about not having been told is kept for (2).
+TEST_F(RunnerTest, ANoneCliWhoseClaimSaysLevelZeroSendsItsLineBareAndTheLogNamesTheLevel) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12482, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody()
+                                   .sayingFirmwareLevel(0));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.prefixOf("ver"), "") << "below kCliPrefixVerLevel: a prefix this repeater would not strip";
+  const std::string log = logOf(body);
+  EXPECT_NE(log.find("this repeater's firmware is level 0, below 1, so this job's console lines carry no prefix"),
+            std::string::npos)
+      << log;
+  EXPECT_EQ(log.find("has not been told the repeater's firmware level"), std::string::npos)
+      << "the sentence about no prefix at all is said only where the claim has none: " << log;
+}
+
+// (4) **A job that logs in takes its own login's answer, whatever the claim says.** The claim says
+// 2 and the login is answered at 0, so the line goes bare: the claim's level is the level of the
+// firmware at the last login the *server* saw answered, and this job has a fresher one.
+TEST_F(RunnerTest, AJobThatLogsInAndIsAnsweredBelowTheLevelSendsNoPrefixThoughTheClaimSaysTwo) {
+  mesh.setFirmwareVerLevel(0);
+  const std::string body = run(fake::Job(12483, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .sayingFirmwareLevel(2));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1) << "it logged in, and that answer is the one that counts";
+  EXPECT_EQ(mesh.prefixOf("ver"), "") << "a prefix this repeater would run as part of the command";
+  EXPECT_NE(logOf(body).find("this repeater's firmware is level 0, below 1"), std::string::npos) << logOf(body);
+}
+
+// (4b) The same rule read from the other side: a login answered at 1 while the claim says 0 carries
+// a prefix. The claim's level is read by a job that makes no login and by no other.
+TEST_F(RunnerTest, AJobThatLogsInTakesItsOwnAnswerThoughTheClaimSaysALevelBelowIt) {
+  mesh.setFirmwareVerLevel(1);
+  const std::string body = run(fake::Job(12484, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .sayingFirmwareLevel(0));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(mesh.prefixOf("ver").size(), mm::kCliPrefixLen) << "the login said 1, and 1 is enough";
+  EXPECT_NE(logOf(body).find("every console line of this job carries the firmware's two-character prefix"),
+            std::string::npos)
+      << logOf(body);
+}
+
+// (5) **A reply to an earlier try of the same line is that line's answer.** Since task p1.36-102 a
+// line may go out three times, and only where running it twice leaves the repeater as running it
+// once does - so the reply to try 1 arriving while try 2 is awaited is the answer the job wants.
+// Both replies of this repeater miss their own wait by one: before this task try 1's was dropped
+// as another line's and try 2's as well, and the job spent three sends and ended `unreachable`.
+TEST_F(RunnerTest, AReplyToAnEarlierTryOfAConsoleLineIsThatLinesAnswer) {
+  mesh.grant(self(), mm::kPermAdmin);
+  mesh.deliverTheNextLineRepliesLate("get name", 2, /*waits=*/1);
+  const std::string body = run(fake::Job(12485, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"get name\"}")
+                                   .loggingInToNobody()
+                                   .sayingFirmwareLevel(2));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  ASSERT_EQ(mesh.timesSent("get name"), 2) << "try 1 unanswered in its own wait, try 2 answered by try 1's reply";
+  EXPECT_EQ(mesh.prefixOf("get name", 0), mesh.prefixOf("get name", 1))
+      << "one prefix for the line, carried by every try of it";
+  EXPECT_EQ(mesh.prefixOf("get name", 0).size(), mm::kCliPrefixLen);
+  EXPECT_NE(dataOf(body).find("Grenaa Chimney #1"), std::string::npos)
+      << "the answer is the answer to this very line: " << dataOf(body);
+  const std::string log = logOf(body);
+  EXPECT_NE(log.find("try 1: no reply"), std::string::npos) << log;
+  EXPECT_NE(log.find("try 2: ok"), std::string::npos) << log;
+  EXPECT_EQ(log.find("does not carry this line's prefix arrived instead"), std::string::npos)
+      << "a reply to this line's own earlier try is not a late reply to drop: " << log;
 }
 
 }  // namespace

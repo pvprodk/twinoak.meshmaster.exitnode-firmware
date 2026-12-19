@@ -395,6 +395,20 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
     // `entryMeetsTheNeed`'s.
     job.loginNone = std::strcmp(j["login"] | "", kJobLoginNone) == 0;
 
+    // **The repeater's firmware level** (task p1.36-103): `firmwareLevel`, a number or absent,
+    // read for every type - which job the server says it for is its business, and what it is used
+    // for is `nextCliPrefix`'s. Anything that is not a number - a word, a null, a server that has
+    // never heard of the member - is read as absent, and so is a number outside a byte, because
+    // `FIRMWARE_VER_LEVEL` is one.
+    const JsonVariantConst level = j["firmwareLevel"];
+    if (level.is<int>()) {
+      const int value = level.as<int>();
+      if (value >= 0 && value <= 255) {
+        job.hasFirmwareLevel = true;
+        job.firmwareLevel = static_cast<uint8_t>(value);
+      }
+    }
+
     // The payload, for the two types whose payload says something. Anything else - `{}` for
     // the reads, a record this firmware does not know - is read by nobody.
     JsonObjectConst payload = j["payload"];

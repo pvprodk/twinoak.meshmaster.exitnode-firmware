@@ -296,7 +296,7 @@ class JobRunner {
     ConfigSnapshot snapshot;
     AccessListEntry acl[kAccessListMaxEntries];
     char cliReply[kMaxCliReplyLen + 1];       // the last CLI reply, its own prefix taken off
-    // **The console line in flight** (task p1.10-49): the prefix the attempt went out with - two
+    // **The console line in flight** (task p1.10-49): the prefix the line went out with - two
     // characters and a `|`, or empty for a line that goes bare - and the bytes that went on the
     // air, which are that prefix and the command. `line` is the one buffer besides `secretLine`
     // that can hold a secret: `cliLine` builds it right before the send and wipes it right
@@ -538,6 +538,12 @@ class JobRunner {
     // kOwnerInfoVerLevel. In practice a status read is the first job of its group and makes the
     // login itself, so a repeater too old for the request costs at most one timeout a day in the
     // arrangement where it does not.
+    //
+    // **Or what the claim said** (task p1.36-103): a job the server marked `login: none` makes no
+    // login at all, so these two are filled from the claim's `firmwareLevel` before its first send
+    // - the level the repeater's last answered login told the server, taken for what a login would
+    // have told this job. Only for such a job: one that logs in takes its own login's answer
+    // whatever the claim says.
     bool hasFirmwareLevel = false;
     uint8_t firmwareLevel = 0;
     // The rotation probe (task p1.3-13; agent/LoginSequence.h): a blank login between the two
@@ -582,12 +588,15 @@ class JobRunner {
     bool sentTag(uint32_t tag) const;
     // **The tag a console line carries instead**, which is the prefix the firmware reflects
     // (task p1.10-49; agent/CliReplies.h). A CLI reply is a TXT_MSG with no tag of ours in it,
-    // so the sequence below is counted out one per line and per try: a late reply to the line
-    // before, or to try 1 of a line that is not safe to run twice, carries another prefix and is
-    // not this line's answer. The series is seeded from the platform's random on the job's first
-    // console line and dies with the job, so two jobs for the same repeater do not begin at the
-    // same two characters - the reply to the last line of one of them can still be in the air
-    // when the next begins. `cliPrefixNoted` keeps the job's log to one sentence about it.
+    // so the sequence below is counted out **one per line**: a late reply to the line before
+    // carries another prefix and is not this line's answer. Since task p1.36-103 it is one per
+    // line and not one per try - a line goes out again only where running it twice leaves the
+    // repeater as running it once does, so the reply to an earlier try of it is the answer this
+    // line is waiting for and every try carries the one prefix. The series is seeded from the
+    // platform's random on the job's first console line and dies with the job, so two jobs for the
+    // same repeater do not begin at the same two characters - the reply to the last line of one of
+    // them can still be in the air when the next begins. `cliPrefixNoted` keeps the job's log to
+    // one sentence about it.
     bool hasCliPrefixSeq = false;
     uint8_t cliPrefixSeq = 0;
     bool cliPrefixNoted = false;
@@ -845,10 +854,12 @@ class JobRunner {
                    bool escape = false);
   // **The wait only this line's own console reply ends** (task p1.10-49). A CLI reply carries no
   // tag, so while the line in flight carries a prefix (`Scratch::cliPrefix`) a text that does
-  // not start with it is a **late** reply - to the line before, or to try 1 of this one - and is
-  // dropped with a line in the job's log while the wait goes on to its end. The reply that is
-  // this line's lands in `Scratch::cliReply` with its prefix taken off, so nothing downstream
-  // sees it. With no prefix on the line this is the one `awaitText` it always was.
+  // not start with it is a **late** reply - to the line before - and is dropped with a line in the
+  // job's log while the wait goes on to its end. A reply to an **earlier try of this same line**
+  // carries this line's own prefix and is taken (task p1.36-103): a line goes out again only where
+  // running it twice leaves the repeater as running it once does. The reply that is this line's
+  // lands in `Scratch::cliReply` with its prefix taken off, so nothing downstream sees it. With no
+  // prefix on the line this is the one `awaitText` it always was.
   //
   // **And the repeater's clock, off the first console reply of a job that made no login** (task
   // p1.36-102): a CLI reply is a TXT_MSG whose first four bytes are `getCurrentTimeUnique()` on
@@ -858,9 +869,10 @@ class JobRunner {
   // answered login of a job that logs in still wins for one that does.
   bool awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, int attempt);
   // The prefix the next console line of this job goes out with, into `Scratch::cliPrefix`:
-  // counted out one per line and per try from the job's own seeded series (Context above). The
+  // counted out **one per line** from the job's own seeded series (Context above), drawn by
+  // `cliLine` before the first try and carried by every try of that line (task p1.36-103). The
   // empty string for a line that must go bare - `cliLineTakesPrefix` says which, and a repeater
-  // whose firmware level this job does not know takes none at all.
+  // whose firmware level neither a login nor the claim has told this job takes none at all.
   void nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* command, bool escape);
   // The session's last command on a pair with a grant (task p4.1-60). Returns 1 when the
   // repeater confirmed the restore, 0 when it was sent and not confirmed (or could not be), -1

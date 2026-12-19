@@ -101,6 +101,32 @@ packet again on silence:
   zero. A consumer that holds either number in a `static_assert` reads eight
   bytes more of static RAM.
 
+**And a claim may say the repeater's firmware level** (task p1.36-103;
+meshmaster.dk's task 301, which amends the same contract its 296 wrote).
+`mm::ClaimedJob` gained **`hasFirmwareLevel`** and **`firmwareLevel`**, read from
+the claim's `firmwareLevel` — a number or absent, the last member of the envelope
+and MeshCore's `FIRMWARE_VER_LEVEL` as the repeater's last answered login carried
+it. Nothing of a consumer's tree stops compiling and nothing of its `IMesh` is
+asked for; what moves is what the library does with a claim it used to ignore:
+
+- a job the server marks `login: none` takes that level **for what a login would
+  have told it**, so its console lines now carry the reflected prefix of
+  [`docs/library.md`](docs/library.md) §3.8 where 0.7.17 sent every one of them
+  bare. A claim that says no level is exactly 0.7.17: the lines go bare. A job
+  that **logs in** reads the member not at all — its own login's answer is the
+  level of the firmware now.
+- the prefix is counted **one per line** and no longer one per try, so **the
+  reply to any try of a line is that line's answer**. A line only goes out again
+  where `cliLineMayBeRepeated` says running it twice leaves the repeater as
+  running it once does, so an answer to try 1 arriving while try 2 is awaited is
+  the answer the job wants; 0.7.17 dropped it as another line's. Two separate
+  sends of the same text still draw two prefixes, which is what §3.7's two rounds
+  stand on.
+- the job's log gained a sentence and kept the one it had: *this repeater's
+  firmware is level N, below 1, so this job's console lines carry no prefix* for
+  a job that **was** told a level under the bar, where *this job has not been told
+  the repeater's firmware level* is now said only for a job nothing told at all.
+
 ## v0.7.17
 
 Nothing yet.

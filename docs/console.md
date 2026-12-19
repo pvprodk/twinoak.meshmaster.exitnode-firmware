@@ -965,21 +965,30 @@ before it. The job's log says it once, at the first line:
       arrived instead; dropped, and the wait goes on (task p1.10-49)
     cli 'get tx' try 1: ok (direct, 980 ms)
 
-The prefix changes with every line and every try, so the reply to try 1 of a
-line cannot be read as the answer to try 2 - which matters most for the one line
-that cannot be asked twice, above. **No byte of a dropped reply is printed**, in
+The prefix changes with every line, and the tries of one line share it
+(unreleased, task p1.36-103): a line goes out again only where running it twice
+leaves the repeater as running it once does, so the reply to try 1 arriving while
+try 2 is awaited **is** that line's answer, and on a path where an answer takes
+eleven seconds that is the answer the job wants. The one line that cannot be
+asked twice, above, is two deliberate sends and not a retry, and each of them
+draws a prefix of its own. **No byte of a dropped reply is printed**, in
 the job's log or on this console: a console reply can be the echo of a
 `password` line. The serial log says it in one line of its own
 (`jobs: job NN: cli 'get tx' try 1: a console reply that was not this line's was
 dropped`), so a repeater that does this often is visible without the job's page.
 
-Some lines go bare, and the log says which when it is the repeater's doing: a
-repeater whose login reply named no firmware level, or a level below 1, has not
-told this board that it reflects a prefix at all (`this job has not been told the
-repeater's firmware level, so its console lines carry no prefix: a reply that
-arrives late cannot be told from this line's own`), and its lines go exactly as
-every line went before this task - a prefix such a repeater does not strip would
-be run as part of the command. The others are quiet, because they are the same
+Some lines go bare, and the log says which when it is the repeater's doing. A
+repeater nothing has told this board the firmware level of says so in those words
+(`this job has not been told the repeater's firmware level, so its console lines
+carry no prefix: a reply that arrives late cannot be told from this line's own`),
+and one that named a level **below 1** says which level it was (`this repeater's
+firmware is level 0, below 1, so this job's console lines carry no prefix`,
+unreleased, task p1.36-103). Either way its lines go exactly as every line went
+before that task - a prefix such a repeater does not strip would be run as part
+of the command. A job the server marks `login: none` makes no login to be told
+by, and is told by its **claim** instead (unreleased, task p1.36-103): a claim
+that carries `firmwareLevel` gives that job's lines the prefix that level takes,
+and a claim that carries none leaves them bare. The others are quiet, because they are the same
 on every repeater: the region loader's lines and its one-space terminator (the
 firmware reads those before it reads a prefix), and the `region` listing, whose
 reply fills the repeater's whole reply window with no room for three more
@@ -1528,8 +1537,9 @@ own walk, step by step, with the lines to copy back.
     admin. The lines must go out with no login before them, each answered, with
     strictly rising sender timestamps on the repeater's own console log, and the
     result must carry `login: "none"`. Two things want a deliberate look here,
-    because they are what a `none` job gives up. The reply carries **no reflected
-    prefix** (walk item 25), so a repeater old enough to send one must be read
+    because they are what a `none` job gives up. The line carries **no reflected
+    prefix** while the claim says no firmware level (walk item 25, and item 29 is
+    the claim that says one), so a repeater old enough to send one must be read
     with that in mind. And no grant was raised, so nothing is restored: `get acl`
     after the job must show this key **still at 03** and the result must carry no
     `aclRestored`.
@@ -1559,3 +1569,35 @@ own walk, step by step, with the lines to copy back.
     `3 job(s) in a row heard nothing` after the third, and the **fourth** job
     must be preceded by one way back. Power the repeater back on, let one job
     answer, and the count must go back to nothing on the same table.
+29. The claim says the firmware level (task p1.36-103; meshmaster.dk's p4.66-301,
+    which this end does not wait for and the walk does). Until that side is
+    deployed every claim carries **no** `firmwareLevel`, so the first thing to
+    check is that nothing moved: a `none` `cli` of an ordinary pair must behave
+    exactly as walk item 28 says, with `this job has not been told the repeater's
+    firmware level` in its log and no prefix on its line.
+
+    **With the server deployed.** Press *Read the configuration* on a pair the
+    server has seen log in at least once, claimed `none`. The job's log must say
+    `every console line of this job carries the firmware's two-character prefix`
+    with **no login above it**, and the repeater's own console log must show the
+    lines arriving as `a7|get name` and so on - the two characters and the `|`,
+    reflected back at the head of each reply. The values the read reports must be
+    the repeater's own: compare `name`, `tx` and `freq` against `get name`,
+    `get tx` and `get freq` typed on the repeater itself, which is walk item 25's
+    third check and the whole point of a prefix.
+
+    **A repeater that does not reflect one.** On a pair whose firmware is older
+    than `repeater-v1.9.0` the server has no level to send, or sends one below 1,
+    and the log must say `this repeater's firmware is level N, below 1` and send
+    its lines bare. A prefix on such a repeater is run as part of the command
+    (`Unknown: a7|get name`), so a read that comes back full of `Unknown` is the
+    one failure to look for here.
+
+    **The reply to an earlier try.** On the slow pair of walk item 22 - one far
+    enough away that a reply sometimes misses its 16 s wait - press *Ask for an
+    advert* claimed `none` and read the log of a job that had to send twice:
+    `cli 'advert' try 1: no reply`, then `try 2: ok`, and **no**
+    `a console reply that does not carry this line's prefix arrived instead`
+    between them. That line between the two tries of one command is the fault
+    this task fixed; the same line between two different commands is walk item 25
+    working as it should.

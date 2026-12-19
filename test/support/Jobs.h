@@ -138,6 +138,14 @@ class Job {
     loginNone_ = true;
     return *this;
   }
+  // **The repeater's firmware level, as the claim says it** (task p1.36-103): `firmwareLevel`,
+  // a number or absent, which the server writes beside `login: none` and nowhere else. A setter
+  // and not a switch, because the value is what decides whether a line carries a prefix.
+  Job& sayingFirmwareLevel(int level) {
+    firmwareLevel_ = level;
+    hasFirmwareLevel_ = true;
+    return *this;
+  }
   // A word the claim may carry that this firmware does not know, for the rule that anything but
   // `none` is read as absent.
   Job& withLoginWord(std::string word) {
@@ -218,6 +226,8 @@ class Job {
     } else if (!loginWord_.empty()) {
       out += ",\"login\":\"" + loginWord_ + "\"";
     }
+    // And the firmware level after it, as `ClaimedJobFirmwareLevel.json` has it (task p1.36-103).
+    if (hasFirmwareLevel_) out += ",\"firmwareLevel\":" + std::to_string(firmwareLevel_);
     out += "}";
     return out;
   }
@@ -253,6 +263,8 @@ class Job {
   bool closeRegionLoad_ = false;
   bool loginNone_ = false;
   std::string loginWord_;
+  int firmwareLevel_ = 0;
+  bool hasFirmwareLevel_ = false;
 };
 
 }  // namespace fake
