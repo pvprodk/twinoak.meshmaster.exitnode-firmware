@@ -296,6 +296,90 @@ TEST(JobResultReport, ThePathsOfAJobMakeTheFixtureByteForByte) {
       << std::string(out, len);
 }
 
+// **The level a login's answer carried**, byte for byte (task p1.37-104; meshmaster.dk's task
+// p4.66-301). `firmwareLevel` is the envelope's **last** member - after `air`, which is where
+// `JobResultReport`'s own parameter order ends - and it is **absent by contract**, so the sample it
+// lives on is `JobResultReport.json` with the member appended and that file is byte for byte what
+// it was (`TheSameInputMakesTheDotNetFixtureByteForByte`, above, is the same input).
+TEST(JobResultReport, TheFirmwareLevelOfALoginMakesTheFixtureByteForByte) {
+  const char* path[] = {"a1", "7f"};
+  mm::JobReport r;
+  r.clientId = "e7c1";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-09-18T10:00:05Z");
+  r.finishedAt = at("2026-09-18T10:00:09Z");
+  r.hasPathUsed = true;
+  r.pathUsed = path;
+  r.pathCount = 2;
+  r.hasHops = true;
+  r.hops = 2;
+  r.hasRttMs = true;
+  r.rttMs = 4210;
+  r.transactions = 2;
+  r.data = kSampleStatusJson;
+  r.log = "login ok (session reused); status req 1 try; 4.2 s";
+  r.hasFirmwareLevel = true;
+  r.firmwareLevel = 2;
+
+  char out[1024];
+  const std::size_t len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_EQ(std::string(out, len), fixtureAhead("JobResultReportFirmwareLevel"));
+}
+
+// **Absent is absent**, and the flag is the whole of it: a report that carries no level writes the
+// ok fixture unchanged, whatever `firmwareLevel` happens to hold - which is what makes every
+// result of every job that made no login of its own byte for byte the result it was.
+TEST(JobResultReport, AReportWithNoLevelWritesTheOkFixtureWhateverTheByteHolds) {
+  const char* path[] = {"a1", "7f"};
+  mm::JobReport r;
+  r.clientId = "e7c1";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-09-18T10:00:05Z");
+  r.finishedAt = at("2026-09-18T10:00:09Z");
+  r.hasPathUsed = true;
+  r.pathUsed = path;
+  r.pathCount = 2;
+  r.hasHops = true;
+  r.hops = 2;
+  r.hasRttMs = true;
+  r.rttMs = 4210;
+  r.transactions = 2;
+  r.data = kSampleStatusJson;
+  r.log = "login ok (session reused); status req 1 try; 4.2 s";
+  r.firmwareLevel = 2;  // and `hasFirmwareLevel` left false
+
+  char out[1024];
+  const std::size_t len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_EQ(std::string(out, len), fixture("JobResultReport"));
+}
+
+// **A level of 0 is a level**, and the one every written-from-a-line fixture would hide: a
+// repeater that names 0 has told us it reflects no prefix, which is a different thing from a
+// repeater that named nothing. 255 is the other end, and it is what the envelope's bound is
+// counted from.
+TEST(JobResultReport, LevelZeroIsWrittenAndSoIsTwoHundredAndFiftyFive) {
+  mm::JobReport r;
+  r.clientId = "e7c1";
+  r.outcome = mm::Outcome::Ok;
+  r.startedAt = at("2026-09-18T10:00:05Z");
+  r.finishedAt = at("2026-09-18T10:00:09Z");
+  r.transactions = 1;
+  r.hasFirmwareLevel = true;
+
+  char out[512];
+  r.firmwareLevel = 0;
+  std::size_t len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_NE(std::string(out, len).find(",\"firmwareLevel\":0}"), std::string::npos) << std::string(out, len);
+
+  r.firmwareLevel = 255;
+  len = mm::writeJobResult(r, out, sizeof out);
+  ASSERT_GT(len, 0u);
+  EXPECT_NE(std::string(out, len).find(",\"firmwareLevel\":255}"), std::string::npos) << std::string(out, len);
+}
+
 // **A job that told no way back carries none of the three**, and one that told a way back of no
 // hops carries the pair with an empty array: the two members are stored together or not at all
 // (the contract), so `pathHomeFrom` is never written without `pathHome` beside it. `air` is its

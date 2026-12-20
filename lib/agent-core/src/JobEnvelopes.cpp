@@ -692,6 +692,15 @@ size_t writeJobResult(const JobReport& r, char* out, size_t cap) {
     w.integer(r.air.answered);
     w.endObject();
   }
+  // **And the level this job's own answered login carried**, last of all (task p1.37-104;
+  // meshmaster.dk's task p4.66-301): one byte of the login reply, which the server keeps with the
+  // pair and hands back in the claim of a job that makes no login, so that such a job's console
+  // lines carry the prefix the repeater reflects. Absent from a job that made no login of its own,
+  // from a login nobody answered, and from an answer that carried no level.
+  if (r.hasFirmwareLevel) {
+    w.key("firmwareLevel");
+    w.integer(r.firmwareLevel);
+  }
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }

@@ -511,10 +511,32 @@ struct JobReport {
   int pathHomeCount = 0;
   const char* pathHomeFrom = nullptr;
 
-  // **What this job heard its first hop do with its own packets**, last of all (task p1.34-99).
-  // Written whenever something went out direct through a hop and this mesh listens for the relay;
-  // absent otherwise, which is `JobAir::has()`.
+  // **What this job heard its first hop do with its own packets** (task p1.34-99). Written
+  // whenever something went out direct through a hop and this mesh listens for the relay; absent
+  // otherwise, which is `JobAir::has()`.
   JobAir air;
+
+  // **The level this job's own answered login carried** (task p1.37-104; meshmaster.dk's task
+  // p4.66-301), last of all as `JobResultReport`'s own parameter order has it - after `air`.
+  // MeshCore's `FIRMWARE_VER_LEVEL`, the ninth byte of a login reply, which this firmware has read
+  // since meshmaster.dk's task p4.30-181 and until now kept to itself.
+  //
+  // The server keeps it with the pair and hands it back in a claim's `firmwareLevel`, so that a
+  // job which makes **no** login can still send its console lines with the prefix the repeater
+  // reflects (task p1.36-103). Nothing had ever put one there: a claim can only say what a result
+  // once said.
+  //
+  // **Absent** from a job that made no login of its own - a `none` job, a job on a session an
+  // earlier job opened - from a login nobody answered, and from an answer that carried no level at
+  // all, which is the legacy repeater's two letters `OK` and nothing else: a reply is zero-padded
+  // to the cipher block, so a reply of the nine bytes less the last one is read as a level of 0 and
+  // not as no level (`parseLoginReply`). A `none` job's **claim** may have told
+  // this job the level (`JobRunner::Context::firmwareLevel` is filled from it); that is the
+  // server's own reading handed back and is not written out again. It rides in the same place
+  // `repeaterClockS` does - the reading of a login's answer - and is not held to it: a reply may
+  // carry one and not the other.
+  bool hasFirmwareLevel = false;
+  uint8_t firmwareLevel = 0;
 };
 
 // The two words `JobReport::login` may carry, and the one a claim's `login` may (the server's

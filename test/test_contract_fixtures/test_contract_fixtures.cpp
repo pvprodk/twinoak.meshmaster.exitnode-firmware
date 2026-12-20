@@ -12,8 +12,8 @@
 // one of them**, each beside the bytes its task carries: `RouteFloodPayload.json`, the payload of
 // the job type task p1.29-86 built, from the contract text that repository's task p4.58-282 carries
 // word for word; the console's six (task p1.31-88), from its task p4.63-291; and so on down to the
-// three members of a job's paths (task p1.34-99) and the firmware level a claim carries (task
-// p1.36-103).
+// three members of a job's paths (task p1.34-99), the firmware level a claim carries (task
+// p1.36-103) and the one a result says (task p1.37-104).
 
 #include <gtest/gtest.h>
 
@@ -511,6 +511,41 @@ TEST(WaitingFixtures, TheFirmwareLevelIsTheNoneClaimWithTheMemberLast) {
   EXPECT_EQ(std::string::npos, level.find("\"firmwareLevel\":\""));
 }
 
+// **The result's firmware level is the ok result with the member last** (task p1.37-104). The
+// contract's line says the bytes outright: `JobResultReport.json` with `,"firmwareLevel":2` before
+// the closing brace - and that base is in the **copied** tree, so this holds a waiting file to a
+// file of the contract itself. The member goes **after** `air`, which is where `JobResultReport`'s
+// own parameter order ends, and `JobResultReport.json` carries neither `air` nor this: both are
+// absent by contract and live on named second samples.
+TEST(WaitingFixtures, TheResultsFirmwareLevelIsTheResultWithTheMemberLast) {
+  const std::string level = read_file(ahead_dir() / "JobResultReportFirmwareLevel.json");
+  const std::string base = read_file(fixtures_dir() / "JobResultReport.json");
+  ASSERT_FALSE(level.empty());
+  ASSERT_FALSE(base.empty()) << "run tools/sync-fixtures.ps1";
+
+  std::string head = base;
+  while (!head.empty() && (head.back() == '\n' || head.back() == '\r')) head.pop_back();
+  ASSERT_EQ('}', head.back());
+  head.pop_back();
+  EXPECT_EQ(head + ",\"firmwareLevel\":2}\n", level)
+      << "JobResultReportFirmwareLevel.json is no longer JobResultReport.json plus the one member";
+
+  // The base is byte for byte what it was: the member is absent by contract, so the copied tree
+  // puts it on a sample of its own and leaves the ok result alone.
+  EXPECT_EQ(base.find("\"firmwareLevel\""), std::string::npos)
+      << "JobResultReport.json carries the member, and it is absent by contract";
+
+  // Its own keys are the base's keys and then this one, last.
+  const std::vector<std::string> want = keys_of(base);
+  const std::vector<std::string> got = keys_of(level);
+  ASSERT_EQ(got.size(), want.size() + 1) << level;
+  for (std::size_t i = 0; i < want.size(); i++) EXPECT_EQ(got[i], want[i]) << "member " << i;
+  EXPECT_EQ(got.back(), "firmwareLevel");
+
+  // And a number, not a word: `FIRMWARE_VER_LEVEL` is one byte of a login reply.
+  EXPECT_EQ(std::string::npos, level.find("\"firmwareLevel\":\""));
+}
+
 // **The paths of a job in a result** (task p1.34-99; the same task of that repository): `pathHome`
 // and `pathHomeFrom` say which way back this job told and where its hops came from, and `air` says
 // what the first hop was heard doing with its packets. All three are **absent by contract**, so the
@@ -556,6 +591,28 @@ const char kClaimedJobFirmwareLevel[] =
     "yKey\":\"schedule:17:status:2026-09-18T10:00Z\",\"groupWith\":[12346],\"login\":\"none\",\"firmw"
     "areLevel\":2}\n";
 
+// **The firmware level in a result** (task p1.37-104; meshmaster.dk's task p4.66-301, whose
+// `JobResultReport` record carries the member, and its task p4.67-303, which generates this
+// sample). A login's answer carries MeshCore's `FIRMWARE_VER_LEVEL` in its ninth byte, and this
+// firmware has read it since meshmaster.dk's task p4.30-181 and told nobody - so the server could
+// keep no level for a pair and the claim of task p1.36-103 could carry none. The result says it
+// now, last of the envelope, where `JobResultReport`'s own parameter order ends.
+//
+// **Written here from the contract's line, not copied**: that repository's task 303 had not run
+// when this one did, so the member is in its record and in no generated file. The line is exact
+// about the bytes - `JobResultReport.json` with `,"firmwareLevel":2` before the closing brace -
+// and the base is the **copied** fixture, so the test below holds this file to the contract's own
+// bytes plus one member rather than to a transcription of 598 of them.
+const char kJobResultReportFirmwareLevel[] =
+    "{\"clientId\":\"e7c1\",\"outcome\":\"ok\",\"startedAt\":\"2026-09-18T10:00:05Z\",\"finishedAt"
+    "\":\"2026-09-18T10:00:09Z\",\"pathUsed\":[\"a1\",\"7f\"],\"hops\":2,\"rttMs\":4210,\"transacti"
+    "ons\":2,\"data\":{\"batteryMv\":4012,\"noiseFloorDbm\":-112,\"lastRssi\":-97,\"lastSnr\":6.25,"
+    "\"uptimeS\":864000,\"txQueueLen\":0,\"packets\":{\"recv\":12345,\"sent\":6789,\"recvFlood\":90"
+    "0,\"recvDirect\":11445,\"sentFlood\":12,\"sentDirect\":6777},\"airtimeS\":1234,\"dups\":{\"flo"
+    "od\":3,\"direct\":0},\"errors\":{\"eventsFull\":0,\"txFail\":2},\"firmware\":\"v1.17.1\",\"nod"
+    "eName\":\"Grenaa Chimney #1\",\"ownerInfo\":\"TwinOak\"},\"log\":\"login ok (session reused); "
+    "status req 1 try; 4.2 s\",\"firmwareLevel\":2}\n";
+
 const std::vector<Waiting> kWaiting = {
     {"RouteFloodPayload.json", kRouteFloodPayload},
     {"HeartbeatConsole.json", kHeartbeatConsole},
@@ -581,6 +638,7 @@ const std::vector<Waiting> kWaiting = {
     {"JobResultReportPaths.json", kJobResultReportPaths},
     {"JobAir.json", kJobAir},
     {"ClaimedJobFirmwareLevel.json", kClaimedJobFirmwareLevel},
+    {"JobResultReportFirmwareLevel.json", kJobResultReportFirmwareLevel},
 };
 
 TEST(WaitingFixtures, TheyAreTheirTasksLineByteForByte) {
@@ -751,7 +809,7 @@ TEST(WaitingFixtures, TheWayHomesTwoCarryTheMemberLastOfThePathRecord) {
 // **The three members of a job's paths go after everything else** (task p1.34-99): `pathHome`,
 // `pathHomeFrom` and `air`, in that order, after `log` and after every optional member of the
 // record - which is where `JobResultReport`'s own parameter order ends. `test/support/Fixtures.h`'s
-// `withThePathsOfAJob` says exactly that of a run's result, and this is what makes that claim the
+// `withTheLastMembers` says exactly that of a run's result, and this is what makes that claim the
 // contract's rather than the helper's.
 TEST(WaitingFixtures, ThePathsOfAJobAreTheResultsOwnMembersAfterEverythingElse) {
   const std::string paths = read_file(ahead_dir() / "JobResultReportPaths.json");

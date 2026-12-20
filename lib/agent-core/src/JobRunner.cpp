@@ -3195,10 +3195,23 @@ void JobRunner::runClaimed(int i) {
   report.pathHome = g_homePtrs;
   report.pathHomeCount = homeCount;
   report.pathHomeFrom = ctx.hasWayBackTold ? wayHomeName(ctx.wayBackToldFrom) : nullptr;
-  // **And what the first hop was heard doing with this job's own packets**, last of all (task
-  // p1.34-99). Evidence and nothing else: no outcome, no retry and no credential of this job was
-  // decided by it. Absent from a job that sent nothing through a hop.
+  // **And what the first hop was heard doing with this job's own packets** (task p1.34-99).
+  // Evidence and nothing else: no outcome, no retry and no credential of this job was decided by
+  // it. Absent from a job that sent nothing through a hop.
   report.air = ctx.air;
+  // **The level this job's own answered login carried**, last of all (task p1.37-104;
+  // meshmaster.dk's task p4.66-301). Whatever the outcome, as the clock pair above is: a login
+  // that was answered said what level the firmware is, and a request lost after it does not unsay
+  // it. Absent from a job that made no login of its own, from a login nobody answered, and from an
+  // answer that carried no level - all three of which leave `ctx.hasFirmwareLevel` false.
+  //
+  // **And from a `none` job**, whose level came from the claim and not from an answer (task
+  // p1.36-103): `ctx.firmwareLevel` is filled before such a job's first send from what the server
+  // last saw, and writing it back would turn the server's own reading into fresh evidence of a
+  // login this job never made. `ctx.noLogin` is the one state that says so, because a `none` job
+  // makes no login at all (task p1.36-102 took the last one off).
+  report.hasFirmwareLevel = ctx.hasFirmwareLevel && !ctx.noLogin;
+  report.firmwareLevel = ctx.firmwareLevel;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
         failedAt == nullptr ? "" : ", failed at the ", failedAt == nullptr ? "" : failedAt);

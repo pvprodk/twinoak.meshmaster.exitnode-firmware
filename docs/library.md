@@ -981,6 +981,15 @@ carried **no reflected prefix** (§3.8) — unprotected on exactly the paths suc
 claim is written for. The claim says the level now, and a claim that says none
 leaves that job's lines bare as before.
 
+**Where the claim's level comes from** (unreleased, task p1.37-104): a result of
+the **same pair** that said `firmwareLevel` (§6.4). Until that task no result ever
+did, so no claim could carry one and every such job's lines went bare whatever the
+server knew. A `none` job's own result still says **none** — the level it used is
+the server's own reading handed back, and a record that renewed itself from its own
+output would never go stale — so one answered login of a pair is what buys the
+prefix for its `none` jobs, and a repeater reflashed under it is read again at the
+next login of any job that makes one.
+
 **The repeater's clock it does get** (unreleased, task p1.36-102). A console
 reply carries the repeater's clock in the same leading four bytes a login's
 answer does (`ReplyCodec::parseCliReply`, and `MeshReply::tag` carries it for a
@@ -1755,6 +1764,43 @@ set `hasClock` or leave it, and never fill one number without the other.
 `JobResultReportWithClock.json` is the fixture, the two members last of all,
 after `loggedInAs`.
 
+**And the level that answer carried, beside them** (unreleased, task p1.37-104;
+meshmaster.dk's task p4.66-301). The ninth byte of the same login reply is
+MeshCore's `FIRMWARE_VER_LEVEL` — the number §3.8's first row weighs a console
+line's prefix against — and this library has read it since meshmaster.dk's task
+p4.30-181 and until now kept it to itself. So the server could keep no level for a
+pair, and the claim of §3.11 could
+carry none: a claim can only say what a result once said.
+
+> every job that made a **login of its own** and was **answered** reports the
+> level that answer carried, as `JobReport::firmwareLevel` with
+> `JobReport::hasFirmwareLevel` beside it.
+
+It rides **in the same place** the clock pair does — the reading of a login's
+answer — and is **not held to it**: a reply may carry one and not the other, so
+there is a flag of its own and no shared one. The three absences are the clock's
+first and third plus one more that is this member's alone:
+
+| | Why |
+|---|---|
+| the job made no login of its own | a reused session, a `trace`, a job nothing was sent for — including a job the claim marked `login: none`, whose level came from the claim and is the server's own reading handed back, not an answer this job read (§3.11) |
+| the login was not answered | silence says nothing about a firmware |
+| the answer carried **no level** | the **legacy** repeater's reply, which is the two letters `OK` and nothing else (`login-success-legacy.hex`): no permission byte, no blob, no level. It is the only shape of it — a reply is zero-padded to the cipher block, so a reply of the nine bytes less the last one arrives long enough to read and is read as a level of **0**, which is a repeater that has said it reflects no prefix |
+
+`IClock::hasTime()` is **not** among them: a level is one number and needs no
+second one beside it. A job through the local door (§3.5) reports what the door's
+own answer carried, which is the same reading the library already weighs that
+job's console lines against.
+
+Absent is also every result of every exit node built before this, which the
+server reads exactly as it read them, and the outcome does not matter — an
+`unreachable` that failed at the request carries the level its login gave, as it
+carries the clock. **If you write a `JobReport` yourself**, set
+`hasFirmwareLevel` only for a login of that job's own that came back with the
+byte; a level you were told by somebody else is not a reading.
+`JobResultReportFirmwareLevel.json` is the fixture (§9.1 — it waits), the member
+last of all, after `air`.
+
 ### 6.5 `IUpdateProvider` — the update in the heartbeat, and the ask in its reply (optional)
 
 Since `0.8.0`. A person on meshmaster.dk may press *Update* for one exit node and
@@ -2286,7 +2332,7 @@ goes. The copied tree is the contract; this one is a promissory note, and a
 difference between them is a wire the two ends do not agree on, found before a
 release rather than after.
 
-**Nineteen wait there today.** Six are the console's (§6.7), written from task
+**Twenty-five wait there today.** Six are the console's (§6.7), written from task
 p1.31-88's own line while meshmaster.dk's pile 4.63 had not run:
 `HeartbeatConsole.json` and `AgentHeartbeatConsole.json` for the heartbeat's
 member, `ConsoleAsk.json`, `ConsoleReply.json` and `HeartbeatReplyConsole.json`
@@ -2318,6 +2364,18 @@ and not from its `master`, which that side had not reached when 97 ran — so th
 comparison this directory exists for has been made against the bytes a branch
 holds, and a branch is not a contract. They are the four to compare again at the
 sync, and the sync is still owed.
+
+**Six more joined after that paragraph was written**, and the count above is all
+six: the way home's `DiscoverResultHome.json` and `ClaimedJobPathHome.json` and the
+job's paths' `JobResultReportPaths.json` and `JobAir.json` (§3.9, tasks p1.34-98
+and p1.34-99), all four **copied** from meshmaster.dk's `master` once its task
+p4.65-297 had landed there; `ClaimedJobFirmwareLevel.json` (§3.11, task p1.36-103),
+written from a line because that side's task p4.66-301 had not run; and
+`JobResultReportFirmwareLevel.json` (§6.4, unreleased, task p1.37-104), written
+from a line for the same reason — but on the **copied** `JobResultReport.json` plus
+one member, which is the firmest footing a written one gets.
+[`tests/fixtures/contracts-ahead/README.md`](../tests/fixtures/contracts-ahead/README.md)
+is the table, file by file, and it is the one kept current.
 
 **Ten have waited before now**, and all ten came across the same bytes as
 the lines that had waited: the neighbours result and the update's five in the sync

@@ -243,9 +243,10 @@ class JobRunner {
   // sum it has to hold is `kJobResultPrefixCap` (512) + the data (8 192) + the log escaped (2 047
   // characters, with a `'\n'` between entries going out as two bytes: some 2 110) + the members
   // after it (`failedAt`, `loggedInAs`, the clock's pair, `regionLoad`, `login`, `pathHome`,
-  // `pathHomeFrom` and `air`: some 300), which is 11 114. At 10 240 a `config.read` that filled
-  // both its data and its log would have been **refused whole** - `writeJobResult` answers 0 and
-  // the result is lost - and a 34-line `config.read` is exactly the job whose log fills.
+  // `pathHomeFrom`, `air` and `firmwareLevel`: some 320), which is 11 134. At 10 240 a
+  // `config.read` that filled both its data and its log would have been **refused whole** -
+  // `writeJobResult` answers 0 and the result is lost - and a 34-line `config.read` is exactly the
+  // job whose log fills.
   static constexpr size_t kBodyCap = 11264;
 
   // The scratch every job shares. One instance, the runner's own, and not automatic: the
@@ -544,6 +545,12 @@ class JobRunner {
     // - the level the repeater's last answered login told the server, taken for what a login would
     // have told this job. Only for such a job: one that logs in takes its own login's answer
     // whatever the claim says.
+    //
+    // **And the result says it, where a login of this job's own carried it** (task p1.37-104):
+    // `JobReport::firmwareLevel`, which is what lets the server keep it with the pair and put it
+    // in the claim above - until this task nothing ever had, so no claim could carry one.
+    // `ctx.noLogin` is what tells the two sources apart: a level this job was *told* is not a
+    // level this job *read*, and a `none` job writes none.
     bool hasFirmwareLevel = false;
     uint8_t firmwareLevel = 0;
     // The rotation probe (task p1.3-13; agent/LoginSequence.h): a blank login between the two
