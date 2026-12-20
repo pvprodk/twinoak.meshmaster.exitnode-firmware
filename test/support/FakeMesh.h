@@ -37,6 +37,7 @@
 // answer: login-ok              cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:155-164 MyMesh::handleLoginReq -- the reply is timestamp(4), RESP_SERVER_LOGIN_OK, 0, is_admin, permissions, a random blob(4), FIRMWARE_VER_LEVEL
 // answer: login-ok              cite: fixture login-success.hex
 // answer: login-ok              cite: fixture login-success-readonly.hex
+// answer: login-ok-legacy       cite: fixture login-success-legacy.hex
 // answer: login-acl-entry       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:104-112 MyMesh::handleLoginReq -- a blank password is the ACL alone: the entry's own level, and no password check at all
 // answer: login-password        cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:113-147 MyMesh::handleLoginReq -- the admin password is admin, the guest password is guest, and the password rewrites the entry's role. Since 1.19 there is a read-only password beside the guest one, a guest or read-only password does **not** rewrite a role the ACL already holds (`shared_login`, and `permissions == 0` for an entry nobody put there), and a table of nothing but saved entries answers such a login with silence (`putClient` returns NULL). This fake holds one guest password and rewrites as 1.18 did, which is what its tests ask of it; the three new refusals are a repeater's and not this agent's to provoke
 // answer: login-silent-password cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:121-126 MyMesh::handleLoginReq -- a password that is neither is `return 0`, which is silence and not a refusal
@@ -327,6 +328,14 @@ class FakeMesh : public mm::IMesh {
   // `handleRequest`'s `return 0` is - which is what makes a test of the skip worth writing: the
   // library must not spend a timeout finding out.
   void setFirmwareVerLevel(uint8_t level) { firmwareVerLevel_ = level; }
+  // **A legacy repeater, whose login reply is the two letters "OK"** (task p1.37-104): no
+  // permission byte, no random blob and **no FIRMWARE_VER_LEVEL** - `mm::parseLoginReply` reads
+  // `legacy` off those two bytes and nothing else out of the reply, so `role()` is guest whatever
+  // the repeater granted. `login-success-legacy.hex` is the frame and test_reply_codec holds the
+  // reading; this is the same answer coming off the air. It is the **one** shape a login's answer
+  // carries no level in: a reply is zero-padded to the cipher block, so a repeater that sent the
+  // nine bytes less the last one would be read as a level of 0 and not as no level at all.
+  void setLoginReplyIsTheLegacyOk() { legacyLoginReply_ = true; }
   // The owner-info reply, for a repeater whose three lines are not this fixture's three: an
   // owner info of two lines, an empty one, a reply with the version alone.
   void setOwnerInfoReply(const std::string& text) { ownerInfo_.assign(text.begin(), text.end()); }
@@ -884,8 +893,15 @@ class FakeMesh : public mm::IMesh {
     }
     forgotten_ = false;
 
-    // answer: login-ok
     std::vector<uint8_t> body;
+    if (legacyLoginReply_) {
+      // answer: login-ok-legacy
+      body.push_back('O');
+      body.push_back('K');
+      arm(response(body, senderTimestamp, /*repeaterStamps=*/true));
+      return how;
+    }
+    // answer: login-ok
     body.push_back(kRespServerLoginOk);
     body.push_back(0);  // the legacy keep-alive field
     body.push_back((client->permissions & mm::kPermRoleMask) == mm::kPermAdmin ? 1 : 0);
@@ -1698,6 +1714,7 @@ class FakeMesh : public mm::IMesh {
   std::vector<uint8_t> telemetry_;
   std::vector<uint8_t> ownerInfo_;
   uint8_t firmwareVerLevel_ = kFirmwareVerLevel;
+  bool legacyLoginReply_ = false;
   std::string firmware_ = "v1.17.1 (Build: 27 Sep 2025)";
   std::string board_ = "Heltec";
   std::string regionListing_ = "* F\n dk F\n";

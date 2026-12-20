@@ -315,6 +315,12 @@ class RunnerTest : public ::testing::Test {
   std::string airOf(const std::string& body) const { return memberOf(body, "air"); }
   std::string repeaterClockOf(const std::string& body) const { return memberOf(body, "repeaterClockS"); }
   std::string agentClockOf(const std::string& body) const { return memberOf(body, "agentClockS"); }
+  // **The level this job's own answered login carried** (task p1.37-104), as the envelope's own
+  // last member - or "" where the result carries none, which is every job that made no login of
+  // its own, every login nobody answered, and every answer that named no level. No result record
+  // of any type carries a member of that name, so the top-level one is the only one there is to
+  // find.
+  std::string firmwareLevelOf(const std::string& body) const { return memberOf(body, "firmwareLevel"); }
 
   // **The envelope of a job that carries `loggedInAs` *and* the clock pair**, which no single
   // fixture has: `JobResultReportAtGuest.json` ends at `loggedInAs` and
@@ -333,7 +339,7 @@ class RunnerTest : public ::testing::Test {
     if (tierAt == std::string::npos) return ::testing::AssertionFailure() << "no loggedInAs: " << body;
     std::string withoutTheTier = body;
     withoutTheTier.erase(tierAt, body.find(',', tierAt + 1) - tierAt);
-    return fake::followsShapeOf(withoutTheTier, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")));
+    return fake::followsShapeOf(withoutTheTier, fake::withTheLastMembers(fake::contract("JobResultReportWithClock")));
   }
   std::string dataOf(const std::string& body) const { return memberOf(body, "data"); }
   std::string logOf(const std::string& body) const { return memberOf(body, "log"); }
@@ -553,7 +559,7 @@ TEST_F(RunnerTest, AStatusReadAtGuestAsksForTheOwnerInfoToo) {
   // `JobResultReportWithClock.json` since meshmaster.dk's task p4.37-210: this job made a login
   // of its own, so it carries the two clock members, and that file is `JobResultReport.json`'s
   // members plus those two, in the record's order.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock"))));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReportWithClock"))));
   const std::string data = dataOf(body);
   EXPECT_TRUE(fake::followsShapeOf(data, fake::contract("StatusResult")));
   // The values are status-response.hex's, which test/test_reply_codec asserts for the same bytes.
@@ -2700,7 +2706,7 @@ TEST_F(RunnerTest, AGuestLoginNobodyAnsweredIsFailedAtTheLogin) {
   EXPECT_EQ(mesh.logins(), 2) << "the two tries of the login sequence";
   EXPECT_EQ(failedAtOf(body), "login") << body;
   // And it is the failed fixture's shape: the one field an `ok` result never carries, last.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportFailed")))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReportFailed")))) << body;
 }
 
 // `acl`, the class of this exit node's own key: a response to the login that is not a login reply
@@ -2774,7 +2780,7 @@ TEST_F(RunnerTest, AJobThatSentNothingCarriesNoFailedAt) {
   EXPECT_EQ(outcomeOf(body), "timeout");
   EXPECT_EQ(mesh.sendCount(), 0);
   EXPECT_EQ(failedAtOf(body), "") << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport")))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport")))) << body;
 }
 
 // An `ok` result never carries it - the fixtures' own README says so, which is why
@@ -2791,7 +2797,7 @@ TEST_F(RunnerTest, AnOkResultCarriesNoFailedAt) {
   EXPECT_EQ(failedAtOf(body), "") << body;
   // The login this job made puts the clock pair on the envelope (meshmaster.dk's task p4.37-210),
   // which is `JobResultReportWithClock.json`'s shape.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReportWithClock")))) << body;
 }
 
 // The two words are the server's `JobFailedAt`, read out of the fixture rather than typed here:
@@ -2835,7 +2841,7 @@ TEST_F(RunnerTest, AJobThatLoggedInReportsTheRepeatersClockAndThisBoardsOwn) {
   EXPECT_GE(ours, kNow) << body;
   EXPECT_LE(ours, platform.clock().now()) << body;
   // The envelope's shape is the fixture's, with the pair last of all.
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReportWithClock")))) << body;
   // The difference is said on the **console**, for a bench, and nowhere else: nothing worked out
   // from the two numbers travels in the result, and the job's own log - 2 048 bytes, whole
   // entries falling off the front - is left for what the job did.
@@ -2899,7 +2905,7 @@ TEST_F(RunnerTest, AJobThatReusedASessionReportsNoClock) {
   EXPECT_EQ(repeaterClockOf(second), "") << second;
   EXPECT_EQ(agentClockOf(second), "") << second;
   // And the shape of a result with neither member is still the fixture's.
-  EXPECT_TRUE(fake::followsShapeOf(second, fake::withThePathsOfAJob(fake::contract("JobResultReportWithClock")))) << second;
+  EXPECT_TRUE(fake::followsShapeOf(second, fake::withTheLastMembers(fake::contract("JobResultReportWithClock")))) << second;
 }
 
 // **A job through the local door reports none.** The door at this end answers the login itself
@@ -3356,7 +3362,7 @@ TEST_F(RunnerTest, AnExtensionsOwnTypeIsClaimedRunAndReported) {
   EXPECT_EQ(dataOf(body), "{\"slept\":true,\"heardTheRepeater\":true}") << "its data, in the result envelope";
   EXPECT_EQ(transactionsOf(body), 1) << "the runner still counts the pacing";
   EXPECT_NE(logOf(body).find("the extension ran this type"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::withThePathsOfAJob(fake::contract("JobResultReport"))));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport"))));
 }
 
 TEST_F(RunnerTest, ATypeNobodyHandlesIsStillUnsupportedWithAnExtensionSet) {
@@ -5295,6 +5301,163 @@ TEST_F(RunnerTest, AReplyToAnEarlierTryOfAConsoleLineIsThatLinesAnswer) {
   EXPECT_NE(log.find("try 2: ok"), std::string::npos) << log;
   EXPECT_EQ(log.find("does not carry this line's prefix arrived instead"), std::string::npos)
       << "a reply to this line's own earlier try is not a late reply to drop: " << log;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A login's answer says its level (task p1.37-104; meshmaster.dk's task p4.66-301)
+//
+// Task p1.36-103 gave a job with no login the prefix of its console lines, from a `firmwareLevel`
+// in its claim - and nothing had ever put one there. meshmaster.dk keeps the level from a result's
+// `firmwareLevel`, this firmware wrote none, and so every claim carried none and every such job
+// went on sending its lines bare. The result says it now: the level this job's **own answered
+// login** carried, last of the envelope, and absent from every job that read no login reply.
+
+// (1) The admin password, answered at the fake repeater's own level: the result says 2, last of
+// all, where `JobResultReportFirmwareLevel.json` has it.
+TEST_F(RunnerTest, AJobThatLoggedInWithThePasswordReportsTheLevelItsAnswerCarried) {
+  const std::string body = run(fake::Job(12490, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"ver\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1) << "its own login, and its own answer";
+  EXPECT_EQ(firmwareLevelOf(body), "2") << body;
+  // The member's place: last of the envelope, after `air` - which is where the waiting fixture has
+  // it and where `JobResultReport`'s own parameter order ends.
+  EXPECT_NE(body.rfind(",\"firmwareLevel\":2}"), std::string::npos) << body;
+  EXPECT_EQ(body.rfind(",\"firmwareLevel\":2}") + 19, body.size()) << "last of all: " << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReportWithClock"))))
+      << body;
+  // And the job's log said it before the result did (meshmaster.dk's task p4.30-181).
+  EXPECT_NE(logOf(body).find("firmware level 2"), std::string::npos) << logOf(body);
+}
+
+// (2) **By key**: a claim with no `login` member, class `admin`, `acl` 3 and no password, which is
+// the blank login the repeater answers out of its access list alone (task p1.33-97). It says the
+// level too - and this is the login that matters most, because it is the one a console job of a
+// pair whose level nobody knows is given until a result tells.
+TEST_F(RunnerTest, ALoginByKeyAtAdminReportsTheLevelItsAnswerCarried) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12491, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(mesh.loginsWithMaterial(), 0) << "by key: the blank login of a pair the access list holds at admin";
+  EXPECT_EQ(firmwareLevelOf(body), "2") << body;
+  EXPECT_EQ(loginOf(body), "") << "no word: this is not a `none` claim, it is a claim with no login member";
+  EXPECT_EQ(mesh.timesSent("setperm " + self() + " 3"), 0) << "and no restore follows a claim of acl 3";
+  ASSERT_EQ(mesh.prefixOf("ver").size(), mm::kCliPrefixLen) << "the answer's level is used as well as reported";
+}
+
+// (3) **As a guest**, which is the third of the three the task names: the level is a fact about the
+// firmware and not about the tier the login was answered at.
+TEST_F(RunnerTest, AGuestLoginReportsTheLevelItsAnswerCarried) {
+  mesh.setGuestPassword("gu3st-pass");
+  const std::string body = run(fake::Job(12492, "status")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .withPayload("{\"version\":false}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(firmwareLevelOf(body), "2") << body;
+}
+
+// (4) **A `none` job reports none, though its claim told it one.** The level it used came from the
+// server's own record; writing it back would turn that record into fresh evidence of a login this
+// job never made, and the pair's level would never go stale. The line carried its prefix all the
+// same, which is task p1.36-103 still holding.
+TEST_F(RunnerTest, ANoneJobReportsNoLevelThoughItsClaimToldItOne) {
+  mesh.grant(self(), mm::kPermAdmin);
+  const std::string body = run(fake::Job(12493, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermAdmin)
+                                   .withPayload("{\"command\":\"ver\"}")
+                                   .loggingInToNobody()
+                                   .sayingFirmwareLevel(2));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 0) << "no login at all, which is the whole of what `none` means";
+  EXPECT_EQ(loginOf(body), "none") << body;
+  EXPECT_EQ(firmwareLevelOf(body), "") << "the claim's level is not a login's answer: " << body;
+  ASSERT_EQ(mesh.prefixOf("ver").size(), mm::kCliPrefixLen) << "and it was used: the line carried a prefix";
+}
+
+// (5) **A job on a session an earlier job opened reports none**, exactly as it reports no clock
+// (meshmaster.dk's task p4.37-210): nothing asked the repeater anything, and the first job's
+// reading is not this job's. The first job of the pair is the rule from the other side.
+TEST_F(RunnerTest, AJobOnASessionAnEarlierJobOpenedReportsNoLevel) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string first =
+      run(fake::Job(12494, "status").atClass("acl").leasedUntil(kLease).withAclLevel(mm::kPermReadOnly));
+  ASSERT_EQ(mesh.logins(), 1);
+  ASSERT_EQ(firmwareLevelOf(first), "2") << first;
+
+  const std::string second =
+      run(fake::Job(12495, "status").atClass("acl").leasedUntil(kLease).withAclLevel(mm::kPermReadOnly));
+
+  EXPECT_EQ(outcomeOf(second), "ok") << second;
+  EXPECT_EQ(mesh.logins(), 1) << "the session was reused, so no login went out";
+  EXPECT_EQ(firmwareLevelOf(second), "") << second;
+  EXPECT_TRUE(fake::followsShapeOf(second, fake::withTheLastMembers(fake::contract("JobResultReportWithClock"))))
+      << second;
+}
+
+// (6) **A login nobody answered reports none.** Silence is what stock firmware answers a password
+// it will not take, and a login that was not answered said nothing about anything.
+TEST_F(RunnerTest, ALoginNobodyAnsweredReportsNoLevel) {
+  const std::string body = run(fake::Job(12496, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("not-the-password")
+                                   .withPayload("{\"command\":\"ver\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "unreachable") << body;
+  EXPECT_EQ(failedAtOf(body), "login") << body;
+  EXPECT_EQ(firmwareLevelOf(body), "") << body;
+}
+
+// (7) **An answer that carried no level reports none**, and that answer is the legacy repeater's
+// two letters `OK`: no permission byte, no random blob, no FIRMWARE_VER_LEVEL. It is the **one**
+// shape there is of it - a reply is zero-padded to the cipher block, so a repeater that sent the
+// nine bytes less the last would be read as a level of 0 and not as no level at all. The job runs,
+// as a guest login's answer lets it, and the result says nothing it was not told.
+TEST_F(RunnerTest, AnAnsweredLoginThatCarriedNoLevelReportsNone) {
+  mesh.setGuestPassword("gu3st-pass");
+  mesh.setLoginReplyIsTheLegacyOk();
+  const std::string body = run(fake::Job(12497, "status")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .withPayload("{\"version\":false}"));
+
+  EXPECT_EQ(outcomeOf(body), "ok") << body;
+  EXPECT_EQ(mesh.logins(), 1) << "it logged in and was answered; the answer was the two letters";
+  EXPECT_NE(logOf(body).find("(a legacy reply)"), std::string::npos) << logOf(body);
+  EXPECT_EQ(firmwareLevelOf(body), "") << body;
+}
+
+// (8) **Whatever the outcome**, as `loggedInAs` and the clock pair are: a login that was answered
+// said what level the firmware is, and a request lost after it does not unsay it.
+TEST_F(RunnerTest, ARequestLostAfterAnAnsweredLoginStillReportsTheLevel) {
+  mesh.silenceLine("set tx 20");
+  const std::string body = run(fake::Job(12498, "cli")
+                                   .atClass("admin")
+                                   .leasedUntil(kLease)
+                                   .withAdminPassword("adm1n-pass")
+                                   .withPayload("{\"command\":\"set tx 20\"}"));
+
+  EXPECT_EQ(outcomeOf(body), "unreachable") << body;
+  EXPECT_EQ(failedAtOf(body), "request") << body;
+  EXPECT_EQ(firmwareLevelOf(body), "2") << body;
 }
 
 }  // namespace

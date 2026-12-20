@@ -33,7 +33,47 @@ disagree.
 
 ## v0.7.19
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.19** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.18 did. What moved is **one member of a
+job's result**, which your mesh does not fill and your tree does not have to know
+about — and which is the other half of the claim member 0.7.18 added.
+
+**A result says the level its login's answer carried** (task p1.37-104;
+meshmaster.dk's task p4.66-301). `mm::JobReport` gained **`hasFirmwareLevel`** and
+**`firmwareLevel`**, written as `firmwareLevel` — a number or absent, the **last**
+member of the envelope, after `air`, and MeshCore's `FIRMWARE_VER_LEVEL` as this
+job's own answered login carried it. The ninth byte of a login reply, which
+`mm::parseLoginReply` has read for several releases and which went no further than
+the job it was read in.
+
+- **0.7.18 could not work.** Its `ClaimedJob::firmwareLevel` lets a job the server
+  marks `login: none` send its console lines with the reflected prefix of
+  [`docs/library.md`](docs/library.md) §3.8 — and the server fills that claim from
+  a result's `firmwareLevel`, which nothing had ever written. So every claim
+  carried none and every such job went on sending its lines bare. This is the
+  write that makes the read possible; one answered login of a pair is what buys
+  the prefix for that pair's `none` jobs.
+- **Absent** from a job that made no login of its own (a reused session, a
+  `trace`, a `none` job — whose level came from the claim and is the server's own
+  reading handed back, not an answer this job read), from a login nobody answered,
+  and from an answer that carried **no level at all**, which is the legacy
+  repeater's two letters `OK` and nothing else — a reply is zero-padded to the
+  cipher block, so a reply of the nine bytes less the last one is read as a level
+  of 0 and not as no level. It rides where
+  `repeaterClockS` does — the reading of a login's answer — and is not held to it:
+  a reply may carry one and not the other, so the flag is its own.
+- **Nothing of your tree stops compiling**, nothing of your `IMesh` is asked for,
+  and an exit node that leaves `hasFirmwareLevel` false writes the result it wrote
+  before. A `JobReport` you build yourself sets it only for a login of that job's
+  own that came back with the byte: a level you were told by somebody else is not
+  a reading.
+- **The envelope grew a member**, at most 20 bytes
+  (`,"firmwareLevel":255`): `JobResultReportFirmwareLevel.json` is the fixture and
+  it **waits** (§9.1), being `JobResultReport.json` with `,"firmwareLevel":2`
+  before the closing brace. `kJobResultPrefixCap` did not move, because the member
+  goes after the result's `data` and not in front of it.
 
 ## v0.7.18
 

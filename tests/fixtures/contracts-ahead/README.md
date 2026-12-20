@@ -1,6 +1,6 @@
 # The fixtures that wait
 
-**Twenty-four wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
+**Twenty-five wait today**: `RouteFloodPayload.json`, the payload of the `route.flood`
 job type of task p1.29-86, written from the contract text meshmaster.dk's task
 p4.58-282 carries word for word; the console's six of task p1.31-88, written
 from the contract text that repository's task p4.63-291 carries in the same
@@ -15,7 +15,9 @@ for its task p4.64-296 rather than its `master`; and the way home's one of task
 p1.34-98 beside the job's paths' three of task p1.34-99, all four copied from
 that repository's `master` once its task p4.65-297 had landed there; and the claim's firmware level
 of task p1.36-103, written from the line because that repository's pile 4.66 had run its task 298
-and no more when this one ran. Everything else this side needs is in the
+and no more when this one ran; and the result's firmware level of task p1.37-104, written from the
+line for the same reason — the task that puts the member in a result on that side, its 303, had not
+run either. Everything else this side needs is in the
 copied tree ([`tests/fixtures/contracts/`](../contracts/README.md)), which is
 the contract. Ten have waited here and all ten came across the same bytes as the
 lines that had waited — the neighbours result of task p1.15-56 and the update's five of
@@ -132,6 +134,20 @@ bytes, which is the one thing that makes such a reading as good as a copy until 
 rather than to a transcription. The comparison and the sync are both owed, and are in the pile's
 `FOLLOWUPS.md` with the rest.
 
+**The result's firmware level was written from the line on 20 December.** meshmaster.dk's task
+p4.67-303 - the half that reads it - had not run when task p1.37-104 did: that repository's `master`
+was at `fa7ba77`, its pile 4.66 landed whole and `JobResultReportFirmwareLevel.json` in no directory
+of it. So the file here is a reading of the contract's own line and not a copy, as
+`ClaimedJobFirmwareLevel.json` is. The line is exact about the bytes - *the bytes of
+`JobResultReport.json` with `,"firmwareLevel":2` before the closing brace* - and
+`WaitingFixtures.TheResultsFirmwareLevelIsTheResultWithTheMemberLast` holds the waiting file to the
+**copied** one rather than to a transcription, which is the firmest footing a waiting fixture gets:
+the base it is built on is the contract already. One thing about it is worth saying out loud,
+because it reads like a mistake and is not: `JobResultReport.json`'s own `log` says *login ok
+(session reused)*, and a job on a reused session makes no login and would carry **no** level. The
+bytes are the contract's all the same, the sample's log is sample text, and nothing here guesses at
+a better base than the line names. The comparison and the sync are both owed.
+
 `tools/sync-fixtures.ps1` does not touch this directory and
 [`MANIFEST.txt`](../contracts/MANIFEST.txt) does not list it. The copied tree is
 the contract and stays the contract: when the other side lands,
@@ -167,6 +183,7 @@ first item of the pile's `FOLLOWUPS.md`.
 | `JobResultReportPaths.json` | task p1.34-99, a result that says the way its reply came home: `JobResultReport.json` with `pathHome`, `pathHomeFrom` and `air` appended, **nesting** `JobAir.json` | task p4.65-297 |
 | `JobAir.json` | the `air` member itself, as a record of its own: `{sent, relayHeard, asked, answered}` | task p4.65-297 |
 | `ClaimedJobFirmwareLevel.json` | task p1.36-103, the claim's `firmwareLevel`: `ClaimedJobLoginNone.json` with `,"firmwareLevel":2` before the closing brace - the level only travels beside `login: none`, which is why the `none` claim and not `ClaimedJob.json` is the base | task p4.66-301 |
+| `JobResultReportFirmwareLevel.json` | task p1.37-104, the result's `firmwareLevel`: `JobResultReport.json` with `,"firmwareLevel":2` before the closing brace - the level a login's own answer carried, last of the envelope. The **copied** base, so the two files are held to each other here and not to a transcription | task p4.66-301 |
 
 The four that left most recently, for the record: `ClaimRequestLeft.json` and
 `JobResultReplyWaiting.json` (task p1.20-69) and `ClaimRequestHolding.json` and
