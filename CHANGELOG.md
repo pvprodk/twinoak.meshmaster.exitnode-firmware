@@ -33,7 +33,44 @@ disagree.
 
 ## v0.7.20
 
-Nothing yet.
+**No method of any interface moved**, `kMeshReplyDataCap` and `kMeshPathCap` are
+where they were, and the contract fixtures' manifest commit is unchanged. The
+library is **0.7.20** and reads a repeater's replies against MeshCore
+`companion-v1.19.0` (`a2921870`), as 0.7.19 did. Nothing here stops your tree
+compiling. What moved is **how often your `IMesh` is asked to send** in a job that
+logs in, which a mesh that counts its own airtime will see.
+
+**A job that logs in tries as often as one that does not** (task p1.38-105).
+`mm::kMaxTries` is 3 and is the one number of tries a login, a request and a
+console line that may be repeated have, in every job; `mm::kNoLoginMaxTries` is
+still there and is the same number.
+
+- **`sendLogin` is called up to three times a job**, where it was two
+  (`mm::loginSequence`). `LoginExchange::login(attempt)` is handed 1, 2 or 3, and
+  the blank probe of an unverified rotation still goes once, after the first
+  silence.
+- **`sendRequest` is called up to three times** in a job that logs in, where it
+  was two.
+- **`sendCli` is called up to three times** in a job that logs in for a line that
+  only asks or is one of the two adverts - `get …`, `ver`, `clock`, `neighbors`,
+  `board`, the forms of `region` that read, `advert`, `advert.zerohop`. A `cli`,
+  an `advert.request` and a `clock.sync` sent such a line **once** until now. A
+  line that writes still goes once there: `mm::cliLineWritesAValue` (new, in
+  `agent/CliReplies.h`) names `set …`, `time …` and `setperm …`.
+- **`tellTheWayBack` is called once a job before a login**, where it was called
+  before every try of one. The call a flooded reply buys, once a job, is where it
+  was.
+- **`SessionStore::put` takes two more arguments, both defaulted**:
+  `hasFirmwareLevel` and `firmwareLevel`, kept on `RepeaterSession` so that a job
+  on a reused session sends its console lines with the prefix of
+  [`docs/library.md`](docs/library.md) §3.8. `sizeof(mm::RepeaterSession)` is
+  unchanged.
+- **The job's log says the try of how many**: `login (acl) try 2 of 3: no reply`
+  where it said `try 2`. A packet that goes once still says `try 1`. If you match
+  on a job's log, this is the line that moved; the result's members did not.
+
+Your server's lease arithmetic may be the thing to read twice: a job that logs in
+can now spend three slots of the airtime budget on one exchange.
 
 ## v0.7.19
 

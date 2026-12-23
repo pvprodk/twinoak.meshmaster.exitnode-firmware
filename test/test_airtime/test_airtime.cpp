@@ -332,6 +332,41 @@ TEST(Sessions, TheSlotsAreReadableForTheConsoleAndHoldNoSecret) {
   EXPECT_EQ(sessions.slot(mm::SessionStore::kMaxSessions, 6000), nullptr);
 }
 
+// **A session keeps the firmware level its login was told** (task p1.38-105), so that a job
+// which reuses it - and makes no login of its own - sends its console lines with the prefix that
+// level calls for. One byte and a flag, in the two bytes the struct's alignment already paid for:
+// the size is what it was, which is why no board's static RAM moved for it.
+TEST(Sessions, ASessionKeepsTheFirmwareLevelItsLoginWasToldAndIsNoBigger) {
+  EXPECT_EQ(sizeof(mm::RepeaterSession), 140u)
+      << "65 of key, a class, a role byte, four of time, a flag, a length, 64 of path - 137 - and three of "
+         "alignment, two of which are now the level and its flag";
+  EXPECT_EQ(sizeof(mm::SessionStore), 4 * 140u + 4u) << "four sessions and four used flags, as before";
+
+  mm::SessionStore sessions;
+  const mm::RepeaterSession* s =
+      sessions.put("c3d4", mm::CredentialClass::Admin, mm::kPermAdmin, 1000, nullptr, 0, false, true, 2);
+  ASSERT_NE(s, nullptr);
+  EXPECT_TRUE(s->hasFirmwareLevel);
+  EXPECT_EQ(s->firmwareLevel, 2);
+  const mm::RepeaterSession* live = sessions.get("c3d4", mm::CredentialClass::Admin, 2000);
+  ASSERT_NE(live, nullptr);
+  EXPECT_TRUE(live->hasFirmwareLevel) << "the job that reuses the session reads it here";
+  EXPECT_EQ(live->firmwareLevel, 2);
+
+  // Level 0 is *told, and told 0*, which is not the same as not told.
+  s = sessions.put("c3d4", mm::CredentialClass::Admin, mm::kPermAdmin, 3000, nullptr, 0, false, true, 0);
+  EXPECT_TRUE(s->hasFirmwareLevel);
+  EXPECT_EQ(s->firmwareLevel, 0);
+
+  // A login replaces what the session held: a legacy reply, which names no level, leaves none -
+  // and a caller that says nothing about a level is such a caller.
+  s = sessions.put("c3d4", mm::CredentialClass::Admin, mm::kPermAdmin, 4000, nullptr, 0, false, false, 7);
+  EXPECT_FALSE(s->hasFirmwareLevel);
+  EXPECT_EQ(s->firmwareLevel, 0) << "no level is no number either";
+  s = sessions.put("e5f6", mm::CredentialClass::Acl, mm::kPermReadOnly, 4000);
+  EXPECT_FALSE(s->hasFirmwareLevel);
+}
+
 TEST(Sessions, FourRepeatersFitAndTheFifthTakesAnExpiredSlot) {
   mm::SessionStore sessions;
   const char* keys[] = {"one", "two", "three", "four"};

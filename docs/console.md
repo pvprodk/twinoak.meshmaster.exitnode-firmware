@@ -23,7 +23,7 @@ test, so it is the session the console accepts, line for line.
 | `mesh` | the adverts heard: how many, how many are waiting to be posted and how many the ring dropped, and the last five with their names, roles, hops, SNR and RSSI |
 | `server` | the exit node's loop: the last heartbeat and the next, the last observation batch, the batch that went out and is still waiting for an answer (`batchid`, when there is one), the job counters, and the four error counters the heartbeat itself carries |
 | `jobs` | the airtime budget in force and what it has spent, how many claims were made, the fourteen job types this firmware advertises, and the last ten jobs with their outcome, their transaction count and when they ended. A job whose result the server **refused** carries the status it was refused with — *(refused by the server: http 400)* — and a `refused` line counts them; *(not posted)* means the result is still waiting in the buffer |
-| `sessions` | the repeater logins the board holds: per repeater the first twelve characters of its key, the class the session serves, the level the repeater granted and its age. A session is a key, a class, a role byte and a time; no secret is in one, and none is printed. A **second** table follows it under `way back` (unreleased, task p1.33-97): which repeaters this board has told the way home to since it started, which is what paces a job the server marks `login: none`, with the count of jobs in a row that heard nothing from each (unreleased, task p1.36-102) |
+| `sessions` | the repeater logins the board holds: per repeater the first twelve characters of its key, the class the session serves, the level the repeater granted, its age and the **firmware level** its login was told (unreleased, task p1.38-105), which is what decides whether the console lines of a job on that session carry a prefix. A session is a key, a class, a role byte, a time and that level; no secret is in one, and none is printed. A **second** table follows it under `way back` (unreleased, task p1.33-97): which repeaters this board has told the way home to since it started, which is what paces a job the server marks `login: none`, with the count of jobs in a row that heard nothing from each (unreleased, task p1.36-102) |
 | `errors` | every counter the heartbeat carries, under the name the exit node's page shows it by, with what it means and the figures beside it that never leave the board |
 | `reboots` | why this board is running: this boot's reset reason, how many restarts there have been since the last power cut, and the last five with their reason, the time and the uptime they happened at. The log is in RTC memory, so it survives a watchdog reset and a `reboot`, and a power cut clears it |
 | `dump` | the whole of the log ring, oldest first, whole lines only - 4 kB on a board without PSRAM and 64 kB on one with it ([*Followed from MeshMaster*](#followed-from-meshmaster)) — a board's answer to the Pi agent's journal. The same bytes the port printed and no others |
@@ -829,7 +829,7 @@ traffic, which is most of what MeshMaster sends, is untouched: a repeater only
 checks the scope of a flood.
 
 The three counts are **per flooded transaction** since boot — a transaction
-being one retry loop: a login's two tries, a request and its retry, a discover's
+being one retry loop: a login's three tries, a request and its retries, a discover's
 flooded login and the path-discovery request after it — and each transaction
 moves exactly one of them, by which of its floods was answered. A transaction
 that never flooded moves none, which is every transaction of a board whose
@@ -959,11 +959,16 @@ before it. The job's log says it once, at the first line:
 
     every console line of this job carries the firmware's two-character prefix,
       so only a reply that carries this line's own is its answer (task p1.10-49)
-    cli 'get name' try 1: no reply (direct)
-    cli 'get name' try 2: ok (direct, 1 240 ms)
-    cli 'get tx' try 1: a console reply that does not carry this line's prefix
+    cli 'get name' try 1 of 3: no reply (direct)
+    cli 'get name' try 2 of 3: ok (direct, 1 240 ms)
+    cli 'get tx' try 1 of 3: a console reply that does not carry this line's prefix
       arrived instead; dropped, and the wait goes on (task p1.10-49)
-    cli 'get tx' try 1: ok (direct, 980 ms)
+    cli 'get tx' try 1 of 3: ok (direct, 980 ms)
+
+**The log says which try of how many** (unreleased, task p1.38-105): a login, a
+request and a console line that may be repeated have three tries in every job, and
+each line about one says `try 2 of 3`. A line that goes once - a `set`, a
+`password`, a `reboot` - says `try 1` and nothing more, as it always did.
 
 The prefix changes with every line, and the tries of one line share it
 (unreleased, task p1.36-103): a line goes out again only where running it twice
@@ -974,7 +979,7 @@ asked twice, above, is two deliberate sends and not a retry, and each of them
 draws a prefix of its own. **No byte of a dropped reply is printed**, in
 the job's log or on this console: a console reply can be the echo of a
 `password` line. The serial log says it in one line of its own
-(`jobs: job NN: cli 'get tx' try 1: a console reply that was not this line's was
+(`jobs: job NN: cli 'get tx' try 1 of 3: a console reply that was not this line's was
 dropped`), so a repeater that does this often is visible without the job's page.
 
 Some lines go bare, and the log says which when it is the repeater's doing. A
@@ -985,7 +990,12 @@ and one that named a level **below 1** says which level it was (`this repeater's
 firmware is level 0, below 1, so this job's console lines carry no prefix`,
 unreleased, task p1.36-103). Either way its lines go exactly as every line went
 before that task - a prefix such a repeater does not strip would be run as part
-of the command. A job the server marks `login: none` makes no login to be told
+of the command. **A job on a session an earlier job opened is told by that
+session** (unreleased, task p1.38-105): the session keeps the level its login was
+told, the line that says it was reused names it
+(`session reused (admin, admin, 43 s old, firmware level 2)`), and the job's lines
+carry the prefix that level takes. Until that task such a job said *has not been
+told* and sent them bare. A job the server marks `login: none` makes no login to be told
 by, and is told by its **claim** instead (unreleased, task p1.36-103): a claim
 that carries `firmwareLevel` gives that job's lines the prefix that level takes,
 and a claim that carries none leaves them bare. The others are quiet, because they are the same
@@ -994,15 +1004,18 @@ firmware reads those before it reads a prefix), and the `region` listing, whose
 reply fills the repeater's whole reply window with no room for three more
 characters. `docs/library.md` §3.8 is the table.
 
-A login is tried twice: `login (admin) try 1: no reply (flood, scope dk)`, then
-`try 2: … (flood, unscoped)` — the word beside `direct` or `flood` is the
+A login is tried three times (unreleased, task p1.38-105); twice until then):
+`login (admin) try 1 of 3: no reply (flood, scope dk)`, then
+`try 2 of 3: … (flood, unscoped)` — the word beside `direct` or `flood` is the
 *shape* the packet went out in, which since task p1.8-32 names the flood scope
 (below),
-and two silences are `unreachable`. **Only a login reply ends a login's wait**
+and three silences are `unreachable`. **The way back goes before the first of
+them and not before each**: one `way back …` line a job, unless a reply came home
+flooded. **Only a login reply ends a login's wait**
 (task p1.10-47): a login reply carries the repeater's own clock and no tag of
 ours, so the next response from that repeater reaches the runner whatever it is,
 and one that is not a login reply - most often the late reply to the request that
-had just timed out - is dropped with a line of its own (`login (acl) try 1: the
+had just timed out - is dropped with a line of its own (`login (acl) try 1 of 3: the
 late reply to a request this job sent arrived instead; dropped, and the login's
 wait goes on`) while the wait runs to its end. Stock firmware answers a password it does
 not know with the same silence a repeater off the air gives, and in one place
@@ -1038,7 +1051,7 @@ password with `_prefs.guest_password`, which the firmware leaves empty, so a
 repeater whose owner never set one answers that login *at guest* and the job runs
 on the session it opened (`the guest session is open for 600 s`). A repeater that
 *does* have a guest password answers the same login with silence, and the job is
-`unreachable` after the two tries - by design on both sides. An **admin** job whose
+`unreachable` after the three tries - by design on both sides. An **admin** job whose
 claim carried no admin password is still `unauthorized` with nothing sent at all
 (`the claim carried no admin material; nothing to log in with`): there is no admin
 login without one.
@@ -1111,9 +1124,11 @@ never logged, the mesh's own chat is counted by type and dropped unread, and
 `sessions` prints **two** tables since unreleased (task p1.33-97). The first is
 the repeater logins this board holds. The second is the ways home it has told:
 
-    sessions  0 live of 4 slots, lifetime 600 s; a repeater's session is a key, a
-              class, a level and an age - no secret is in one
-    live      none
+    sessions  1 live of 4 slots, lifetime 600 s; a repeater's session is a key, a
+              class, a level, an age and the firmware level its login was told -
+              no secret is in one
+    live      repeater key (first 12), class, level, age, firmware level
+      a1b2c3d4e5f6...  admin  admin      43 s old, firmware level 2
     way back  2 repeater(s) of 8 slots told since this board started; a job with
               no login tells one where this table does not hold its path, and
               again after three jobs in a row heard nothing
@@ -1121,6 +1136,13 @@ the repeater logins this board holds. The second is the ways home it has told:
               heard nothing
       a1b2c3d4e5f6...  2 hop(s), 1 byte(s) a hop
       9f8e7d6c5b4a...  direct (the empty path), 2 job(s) in a row heard nothing
+
+**A session's row ends with the firmware level its login was told**
+(unreleased, task p1.38-105): `firmware level 2`, or `firmware level not told` for
+a repeater whose login reply names none. It is the level a later job on that
+session sends its console lines by - at 1 and above with the reflected prefix,
+below 1 or not told without - and until that task it was not kept at all, so a job
+on a reused session always sent them bare.
 
 A job meshmaster.dk marks `login: none` makes no login at all
 ([`library.md`](library.md) §3.11), so a login is no longer what tells that
@@ -1297,10 +1319,11 @@ own walk, step by step, with the lines to copy back.
     its echo, or rotate to a password the repeater will not take), so the
     server marks the row `unverified`. The next admin job's log says `the claim
     carries the new candidate of an unverified credential: logging in afresh
-    with it`, `login (admin) try 1: no reply`, then `reachability probe (blank
-    login): answered at read-only` and, after `try 2: no reply`, `the repeater
-    answered a blank login at read-only and then said nothing to the new
-    candidate …`; `jobs` counts **3** and `unauthorized`, the serial line says
+    with it`, `login (admin) try 1 of 3: no reply`, then `reachability probe (blank
+    login): answered at read-only` and, after `try 2 of 3: no reply` and `try 3 of
+    3: no reply`, `the repeater answered a blank login at read-only and then said
+    nothing to the new candidate …`; `jobs` counts **4** (3 until unreleased, task
+    p1.38-105) and `unauthorized`, the serial line says
     `reported unauthorized (silentAfterReachable)`, the job's page shows
     `reason: silentAfterReachable`, and the attempt after it is handed the old
     candidate and logs in. With the repeater off the air instead, the probe
@@ -1373,21 +1396,21 @@ own walk, step by step, with the lines to copy back.
     enough away, or busy enough, that a reply misses its wait. On a repeater with
     an `active` `acl` pair through this exit node, press *Read the neighbours*
     twice within a session's lifetime - the second job finds the session live
-    (`session reused (acl, read-only, N s old)` in its log) - and watch for the
+    (`session reused (acl, read-only, N s old, firmware level 2)` in its log) - and watch for the
     sequence this task exists for:
 
-        neighbours page at 0 try 1: no reply (direct)
+        neighbours page at 0 try 1 of 3: no reply (direct)
         no reply on a reused session: logging in again once
-        login (acl) try 1: the late reply to a request this job sent arrived
+        login (acl) try 1 of 3: the late reply to a request this job sent arrived
           instead; dropped, and the login's wait goes on (task p1.10-47)
-        login (acl) try 1: logged in as read-only, firmware level 2 (direct)
+        login (acl) try 1 of 3: logged in as read-only, firmware level 2 (direct)
 
     The job must end **ok** with the neighbour list, and the association must
-    stay `active`. What must **never** appear again is `login (acl) try 1:
+    stay `active`. What must **never** appear again is `login (acl) try 1 of 3:
     refused` - and with it an `unauthorized` carrying no data, which is what
     parked ten working pairs as *the ACL entry is gone* on 12 November 2026. The
     first line is the one to look for: it is printed to the serial log as well
-    (`jobs: job NN: login (acl) try 1: a late reply to one of this job's own
+    (`jobs: job NN: login (acl) try 1 of 3: a late reply to one of this job's own
     requests was dropped`), so a repeater that does this often is visible on the
     console without the job's page. A repeater that answers inside its wait every
     time prints none of these lines, and that is the common case: the walk is
@@ -1596,8 +1619,42 @@ own walk, step by step, with the lines to copy back.
     **The reply to an earlier try.** On the slow pair of walk item 22 - one far
     enough away that a reply sometimes misses its 16 s wait - press *Ask for an
     advert* claimed `none` and read the log of a job that had to send twice:
-    `cli 'advert' try 1: no reply`, then `try 2: ok`, and **no**
+    `cli 'advert' try 1 of 3: no reply`, then `try 2 of 3: ok`, and **no**
     `a console reply that does not carry this line's prefix arrived instead`
     between them. That line between the two tries of one command is the fault
     this task fixed; the same line between two different commands is walk item 25
     working as it should.
+30. A job that logs in tries as often (task p1.38-105; meshmaster.dk's p4.72-312
+    is the server's half and neither waits for the other). It needs a pair that
+    has **not** risen to admin, so that a command is a job that logs in with the
+    password, and a repeater **two hops out** on a path that loses packets - the
+    pairs of 20 December were TwinOak Brædstrup and TwinOak Give.
+
+    **An advert asked for.** Press *Ask for an advert*. The job's log must show
+    **one** `way back …` line above the login, however many tries the login takes
+    (`login (admin) try 1 of 3`, `try 2 of 3`, `try 3 of 3`) - two or three of them
+    with a way back before each is the fault this task fixed. Once the login is
+    answered the line must read `cli 'advert' try 1 of 3`, and go on to `try 2 of
+    3` and `try 3 of 3` where nothing answers. On a sniffer: the way back once,
+    and never between two tries of the login.
+
+    **A `set` is still one.** Type `set advert.interval 120` at the same pair's
+    console with the repeater's power pulled after the login: `cli 'set
+    advert.interval 120' try 1: no reply`, `not sent again`, and no second send.
+    Then `get advert.interval` the same way: three sends, `try 3 of 3: no reply`.
+
+    **The level, kept with the session.** Two console lines to one repeater
+    inside ten minutes, the first of which logs in. `sessions` between them must
+    show that key with `firmware level 2` (or whatever that repeater's is) at the
+    end of its row; the second job's log must begin `session reused (admin,
+    admin, N s old, firmware level 2)` and say `every console line of this job
+    carries the firmware's two-character prefix` - and must **not** say `this job
+    has not been told the repeater's firmware level`. On the repeater's own
+    console the second job's line must arrive as `a7|get name`.
+
+    **Three tries inside one lease.** The server prices a transaction at two
+    tries (`JobDefaults.TriesPerTransaction`), and a third try is a third slot of
+    the budget. A job that needed every try of both its login and its line and
+    then ends `timeout` with `the budget's next slot is past the lease` in its
+    log is that arithmetic and not a fault of this board: note the job's number
+    for meshmaster.dk.
