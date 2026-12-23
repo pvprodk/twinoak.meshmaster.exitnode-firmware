@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include <agent/CliReplies.h>
 #include <agent/JobEnvelopes.h>
 #include <agent/JobResults.h>
 #include <agent/LoginSequence.h>
@@ -113,16 +114,51 @@ TEST(RotationProbe, OnlyTheNewCandidateWithAPasswordProbes) {
 
 // ------------------------------------------------------------------ the four paths
 
-TEST(RotationProbe, SilentTwiceWithNoProbeIsUnreachableAtTwo) {
+// Three tries since task p1.38-105, which is the number every packet of a job has
+// (`mm::kMaxTries`); two until then, and this test's name said *AtTwo*.
+TEST(RotationProbe, SilentThreeTimesWithNoProbeIsUnreachableAtThree) {
   ScriptedRepeater r;
-  r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply};
+  r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply, mm::LoginTry::NoReply};
   const mm::LoginVerdict v = mm::loginSequence(r, false);
   EXPECT_EQ(v.outcome, mm::Outcome::Unreachable);
   EXPECT_FALSE(v.silentAfterReachable);
-  EXPECT_EQ(r.loginCalls, 2);
+  EXPECT_EQ(mm::kMaxTries, 3);
+  EXPECT_EQ(mm::kNoLoginMaxTries, mm::kMaxTries) << "one number, the one a job with no login has";
+  EXPECT_EQ(r.loginCalls, 3);
   EXPECT_EQ(r.probeCalls, 0) << "a job that is not the new candidate never probes";
-  EXPECT_EQ(r.transactions, 2);
-  EXPECT_EQ(r.attempts, (std::vector<int>{1, 2}));
+  EXPECT_EQ(r.transactions, 3);
+  EXPECT_EQ(r.attempts, (std::vector<int>{1, 2, 3}));
+  EXPECT_TRUE(r.logged.empty());
+}
+
+// The criterion's first half, on the policy alone (task p1.38-105): two silences and an answer at
+// the third try is a login like any other - no probe for a job that is not the new candidate, no
+// verdict, and the session the third try opened.
+TEST(RotationProbe, ALoginUnansweredTwiceAndAnsweredAtTheThirdTryIsALoginLikeAnyOther) {
+  ScriptedRepeater r;
+  r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply, mm::LoginTry::Ok};
+  const mm::LoginVerdict v = mm::loginSequence(r, false);
+  EXPECT_EQ(v.outcome, mm::Outcome::Ok);
+  EXPECT_FALSE(v.silentAfterReachable);
+  EXPECT_EQ(r.attempts, (std::vector<int>{1, 2, 3}));
+  EXPECT_EQ(r.probeCalls, 0);
+  EXPECT_EQ(r.sessionsStored, 1);
+  EXPECT_TRUE(r.logged.empty());
+}
+
+// And with the probe: it goes out **once**, after the first silence and not after the second, and
+// a third try the repeater answers settles the row as a second try answered always did.
+TEST(RotationProbe, TheProbeGoesOnceAndAThirdTryAnsweredAfterItIsAPlainLoginWithNoVerdict) {
+  ScriptedRepeater r;
+  r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply, mm::LoginTry::Ok};
+  r.probeAnswer = mm::ProbeAnswer::Answered;
+  r.probeRole = mm::kPermReadOnly;
+  const mm::LoginVerdict v = mm::loginSequence(r, true);
+  EXPECT_EQ(v.outcome, mm::Outcome::Ok) << "the row is settled by the login the repeater answered";
+  EXPECT_FALSE(v.silentAfterReachable);
+  EXPECT_EQ(r.loginCalls, 3);
+  EXPECT_EQ(r.probeCalls, 1) << "one blank login a job, however many tries follow it";
+  EXPECT_EQ(r.transactions, 4);
   EXPECT_TRUE(r.logged.empty());
 }
 
@@ -137,9 +173,9 @@ TEST(RotationProbe, SilentThenAnsweredProbeThenSilentIsUnauthorizedWithTheProbes
   EXPECT_EQ(v.probeAnsweredRole, mm::kPermReadOnly);
   EXPECT_STREQ(mm::probeAnsweredAs(v), "read-only");
   EXPECT_EQ(data(v), "{\"reason\":\"silentAfterReachable\",\"probeAnsweredAs\":\"read-only\"}");
-  EXPECT_EQ(r.loginCalls, 2);
-  EXPECT_EQ(r.probeCalls, 1) << "exactly one blank login, between the two tries";
-  EXPECT_EQ(r.transactions, 3) << "the probe costs one transaction: three logins on the air instead of two";
+  EXPECT_EQ(r.loginCalls, 3) << "three tries since task p1.38-105, and every one after the probe was silent";
+  EXPECT_EQ(r.probeCalls, 1) << "exactly one blank login, after the first silence";
+  EXPECT_EQ(r.transactions, 4) << "the probe costs one transaction: four logins on the air instead of three";
   EXPECT_EQ(r.sessionsStored, 0) << "nothing stored a session: the probe never does, and no login was answered";
   ASSERT_EQ(r.logged.size(), 1u);
   EXPECT_EQ(r.logged[0],
@@ -174,16 +210,16 @@ TEST(RotationProbe, TheTierIsTheWordTheServerUsesForEveryRole) {
   EXPECT_STREQ(mm::probeAnsweredAs(v), "read-write");
 }
 
-TEST(RotationProbe, SilentThenSilentProbeThenSilentIsUnreachableAtThreeWithNoVerdict) {
+TEST(RotationProbe, SilentThenSilentProbeThenSilentIsUnreachableAtFourWithNoVerdict) {
   ScriptedRepeater r;
   r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply};
   r.probeAnswer = mm::ProbeAnswer::NoReply;
   const mm::LoginVerdict v = mm::loginSequence(r, true);
   EXPECT_EQ(v.outcome, mm::Outcome::Unreachable);
   EXPECT_FALSE(v.silentAfterReachable) << "a probe that was silent too proves nothing";
-  EXPECT_EQ(r.loginCalls, 2);
+  EXPECT_EQ(r.loginCalls, 3);
   EXPECT_EQ(r.probeCalls, 1);
-  EXPECT_EQ(r.transactions, 3);
+  EXPECT_EQ(r.transactions, 4);
   EXPECT_EQ(r.sessionsStored, 0);
   EXPECT_TRUE(r.logged.empty()) << "nothing is noted: the server sees `unreachable` with no data, as before";
 }
@@ -207,7 +243,7 @@ TEST(RotationProbe, TheProbeIsAnsweredOrSilentAndTheTierIsAlwaysALevel) {
     // Whatever the probe came to, the word for it is one of the four levels and never `refused`.
     EXPECT_STREQ(mm::probeAnsweredAs(v), answered ? "read-only" : "guest");
     EXPECT_EQ(r.probeCalls, 1);
-    EXPECT_EQ(r.transactions, 3);
+    EXPECT_EQ(r.transactions, 4);
   }
 }
 
@@ -274,7 +310,7 @@ TEST(RotationProbe, TheOtherOutcomesEndTheSequenceWhereTheyAre) {
   EXPECT_FALSE(v.silentAfterReachable);
 }
 
-TEST(RotationProbe, TheOldCandidateAndNoCandidateWalkTheTwoTriesAsBefore) {
+TEST(RotationProbe, TheOldCandidateAndNoCandidateWalkTheThreeTriesAndNeverProbe) {
   for (const char* candidate : {"old", ""}) {
     ScriptedRepeater r;
     r.logins = {mm::LoginTry::NoReply, mm::LoginTry::NoReply};
@@ -282,7 +318,7 @@ TEST(RotationProbe, TheOldCandidateAndNoCandidateWalkTheTwoTriesAsBefore) {
     const mm::LoginVerdict v = mm::loginSequence(r, mm::probesBetweenTries(candidate, "s3cret"));
     EXPECT_EQ(v.outcome, mm::Outcome::Unreachable) << candidate;
     EXPECT_EQ(r.probeCalls, 0) << candidate;
-    EXPECT_EQ(r.transactions, 2) << candidate;
+    EXPECT_EQ(r.transactions, 3) << candidate;
   }
 }
 
@@ -364,9 +400,10 @@ TEST(GuestDoor, AclAndNoneAreTheAclLoginAsTheyAlwaysWere) {
 }
 
 // The blank login through the sequence: answered at guest the job runs on the session it opened,
-// and two silences are `unreachable` - which is what a repeater that *does* have a guest password
-// answers it with, and what the server expects there (EXIT-NODES §4.1 step 2).
-TEST(GuestDoor, ABlankGuestLoginAnsweredAtGuestRunsAndASilentOneIsUnreachableAtTwo) {
+// and three silences (two until task p1.38-105) are `unreachable` - which is what a repeater that
+// *does* have a guest password answers it with, and what the server expects there (EXIT-NODES
+// §4.1 step 2).
+TEST(GuestDoor, ABlankGuestLoginAnsweredAtGuestRunsAndASilentOneIsUnreachableAtThree) {
   ScriptedRepeater answered;
   answered.logins = {mm::LoginTry::Ok};
   const mm::LoginVerdict ok = mm::loginSequence(answered, false);
@@ -381,9 +418,9 @@ TEST(GuestDoor, ABlankGuestLoginAnsweredAtGuestRunsAndASilentOneIsUnreachableAtT
   const mm::LoginVerdict none = mm::loginSequence(silent, false);
   EXPECT_EQ(none.outcome, mm::Outcome::Unreachable);
   EXPECT_FALSE(none.silentAfterReachable) << "nothing is known, and nothing is claimed";
-  EXPECT_EQ(silent.loginCalls, 2);
+  EXPECT_EQ(silent.loginCalls, 3);
   EXPECT_EQ(silent.probeCalls, 0);
-  EXPECT_EQ(silent.transactions, 2);
+  EXPECT_EQ(silent.transactions, 3);
   EXPECT_TRUE(silent.logged.empty());
 }
 

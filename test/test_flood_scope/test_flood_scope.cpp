@@ -442,8 +442,8 @@ TEST_F(FloodTest, AFloodedLoginSendsTryOneScopedAndTryTwoUnscoped) {
   EXPECT_TRUE(shapes[0]) << "try 1 is scoped";
   EXPECT_FALSE(shapes[1]) << "try 2 drops the scope";
 
-  EXPECT_NE(body.find("try 1: no reply (flood, scope dk)"), std::string::npos) << body;
-  EXPECT_NE(body.find("try 2: logged in as"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 1 of 3: no reply (flood, scope dk)"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 2 of 3: logged in as"), std::string::npos) << body;
   EXPECT_NE(body.find("(flood, unscoped"), std::string::npos) << body;
 
   EXPECT_GE(runner.floodCounts().answeredUnscoped, 1u);
@@ -453,17 +453,19 @@ TEST_F(FloodTest, AFloodedLoginSendsTryOneScopedAndTryTwoUnscoped) {
   EXPECT_TRUE(runner.floodUnscopedRetry());
 }
 
-// `flood.unscoped never` is the day unscoped floods stop being forwarded at all: both tries are
-// scoped, and on a repeater that holds no region nothing comes back.
-TEST_F(FloodTest, UnderNeverBothTriesAreScoped) {
+// `flood.unscoped never` is the day unscoped floods stop being forwarded at all: every try is
+// scoped - three of them since task p1.38-105 - and on a repeater that holds no region nothing
+// comes back.
+TEST_F(FloodTest, UnderNeverEveryTryIsScoped) {
   runner.setFloodRetry(mm::UnscopedRetry::Never);
   mesh.setFloodsReaching(/*scoped=*/false, /*unscoped=*/true);
   mesh.grant(fake::selfKey(), mm::kPermReadOnly);
   const std::string body = run(fake::Job(12401, "status").atClass("acl").leasedUntil(kLease).withNoPath());
 
   for (bool scoped : mesh.floodShapes()) EXPECT_TRUE(scoped) << "every flood is scoped under `never`";
-  EXPECT_NE(body.find("try 1: no reply (flood, scope dk)"), std::string::npos) << body;
-  EXPECT_NE(body.find("try 2: no reply (flood, scope dk)"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 1 of 3: no reply (flood, scope dk)"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 2 of 3: no reply (flood, scope dk)"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 3 of 3: no reply (flood, scope dk)"), std::string::npos) << body;
   EXPECT_GE(runner.floodCounts().unanswered, 1u);
   EXPECT_EQ(runner.floodCounts().answeredUnscoped, 0u);
   EXPECT_FALSE(runner.floodUnscopedRetry());
@@ -492,7 +494,7 @@ TEST_F(FloodTest, AnUnscopedBoardFloodsUnscopedAndCountsItAsSuch) {
   const std::string body = run(fake::Job(12403, "status").atClass("acl").leasedUntil(kLease).withNoPath());
 
   for (bool scoped : mesh.floodShapes()) EXPECT_FALSE(scoped);
-  EXPECT_NE(body.find("try 1: logged in as"), std::string::npos) << body;
+  EXPECT_NE(body.find("try 1 of 3: logged in as"), std::string::npos) << body;
   EXPECT_NE(body.find("(flood, unscoped"), std::string::npos) << body;
   EXPECT_GE(runner.floodCounts().answeredUnscoped, 1u);
   EXPECT_FALSE(runner.floodUnscopedRetry());

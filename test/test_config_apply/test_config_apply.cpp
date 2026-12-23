@@ -577,6 +577,32 @@ TEST(RegionLoad, TheTableOfConsoleLinesThatMayBeRepeated) {
   EXPECT_EQ(mm::kNoLoginMaxTries, 3);
 }
 
+// **The part of that table a job that logs in leaves out** (task p1.38-105): the lines that write
+// a value. In a job that logs in to nobody they go again, by the table; in a job that logs in
+// they go once, as they did before that task, and what goes three times there is the rest - what
+// only asks, and the two adverts.
+TEST(RegionLoad, TheLinesOfThatTableThatWriteAValue) {
+  const std::string own = std::string(64, 'a');
+  EXPECT_TRUE(mm::cliLineWritesAValue("set tx 20"));
+  EXPECT_TRUE(mm::cliLineWritesAValue("set name Grenaa Chimney #1"));
+  EXPECT_TRUE(mm::cliLineWritesAValue("time 1790000000"));
+  EXPECT_TRUE(mm::cliLineWritesAValue(("setperm " + own + " 0").c_str()));
+  EXPECT_TRUE(mm::cliLineWritesAValue("  set tx 20")) << "the indent `handleCommand` skips is skipped here too";
+
+  for (const char* asks : {"get name", "get radio", "ver", "clock", "neighbors", "board", "region", "region get dk",
+                           "region home", "region default", "advert", "advert.zerohop"}) {
+    EXPECT_FALSE(mm::cliLineWritesAValue(asks)) << asks;
+    EXPECT_TRUE(mm::cliLineMayBeRepeated(asks, own.c_str())) << asks << ": three tries in every job";
+  }
+  EXPECT_FALSE(mm::cliLineWritesAValue("settle")) << "the word, and not a line that begins with its letters";
+  EXPECT_FALSE(mm::cliLineWritesAValue("set")) << "no argument, no value";
+  EXPECT_FALSE(mm::cliLineWritesAValue(""));
+  EXPECT_FALSE(mm::cliLineWritesAValue(nullptr));
+  // One number in every job, under both of its names.
+  EXPECT_EQ(mm::kMaxTries, 3);
+  EXPECT_EQ(mm::kNoLoginMaxTries, mm::kMaxTries);
+}
+
 // The terminator goes out even when the sequence died of the lease: a repeater left in load mode
 // is worse than one packet past a lease. And the job is `timeout`, with its data.
 TEST(ConfigApply, TheTerminatorGoesOutEvenWhenTheLeaseRanOutUnderTheSequence) {
