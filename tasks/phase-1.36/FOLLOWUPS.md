@@ -58,7 +58,7 @@ was switched off, its work pushed.
 - [x] **`ClaimedJobFirmwareLevel.json` is the same bytes in both repositories** (sha256
   `cfaa59d9…`, this repository's `contracts-ahead/` against that one's `master` at
   `13d766a`). The sync and the deletion are still the item above.
-- [ ] **[next] The result of an answered login does not say its level** (103). That
+- [x] **[next] The result of an answered login does not say its level** (103). That
   server reads `firmwareLevel` from a result and hands it back in the claim, and this
   firmware writes it into none (`JobEnvelopes.cpp` writes `loggedInAs` ~L626 and no level
   beside it). So no claim ever carries one, and a job with no login sends its console
